@@ -1,3 +1,4 @@
+import { vpsProfiles } from './vps-profiles.js'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { openDatabase,scopedTransaction } from '../server/database.js'
 
@@ -13,7 +14,7 @@ function flyClient(app,token){
   }
 }
 
-async function processRental(db,workspace,target,image,region){
+async function processRental(db,workspace,target,images,region){
   const fly=flyClient(target.app,target.token)
   const job=await scopedTransaction(db,async tx=>{
     const {rows:[row]}=await tx.query(`SELECT * FROM vps_rentals WHERE workspace_id=$1
@@ -22,8 +23,10 @@ async function processRental(db,workspace,target,image,region){
       ORDER BY CASE WHEN state='queued' THEN 1 ELSE 0 END,created_at LIMIT 1 FOR UPDATE SKIP LOCKED`,[workspace])
     if(!row) return null
     if(row.state==='queued'){
+      const profile=vpsProfiles.find(item=>item.id===(row.profile??'nginx'))
+      if(!profile || !images[profile.id]) return null
       await tx.query("UPDATE vps_rentals SET state='provisioning',started_at=now(),ends_at=now()+minutes*interval '1 minute' WHERE id=$1",[row.id])
-      return {...row,create:true}
+      return {...row,create:true,image:images[profile.id],web:profile.web}
     }
     await tx.query("UPDATE vps_rentals SET state='ending' WHERE id=$1",[row.id])
     return row
@@ -33,11 +36,11 @@ async function processRental(db,workspace,target,image,region){
   if(job.create){
     // A create is sent only once. The next pass reconciles ambiguous responses by name.
     const machine=await fly('','POST',{name,region,config:{
-      image,auto_destroy:true,restart:{policy:'no'},guest:{cpu_kind:'shared',cpus:1,memory_mb:256},
+      image:job.image,auto_destroy:true,restart:{policy:'no'},guest:{cpu_kind:'shared',cpus:1,memory_mb:256},
       env:{VPS_SSH_PUBLIC_KEY:job.ssh_key,VPS_LIFETIME_SECONDS:String(job.minutes*60)},
       services:[
         {protocol:'tcp',internal_port:22,ports:[{port:22}]},
-        {protocol:'tcp',internal_port:8080,ports:[{port:443,handlers:['tls','http']}]},
+        ...(job.web?[{protocol:'tcp',internal_port:8080,ports:[{port:443,handlers:['tls','http']}]}]:[]),
       ],
     }})
     if(!/^[a-z0-9]+$/.test(machine.id)) throw Error('Invalid Fly Machine identity')
@@ -69,15 +72,15 @@ async function processRental(db,workspace,target,image,region){
 export async function vpsLane(url,stop){
   if(!url) return
   const targets=JSON.parse(process.env.VPS_FLY_TARGETS??'{}')
-  const image=process.env.VPS_GUEST_IMAGE
+  const images={nginx:process.env.VPS_GUEST_IMAGE,...JSON.parse(process.env.VPS_GUEST_IMAGES??'{}')}
   const region=process.env.VPS_FLY_REGION
-  if(!image || !region || !Object.values(targets).every(target=>/^[a-z0-9-]+$/.test(target.app) && target.token && /^[a-z0-9.-]+$/i.test(target.host)))
+  if(!region || !Object.values(targets).every(target=>/^[a-z0-9-]+$/.test(target.app) && target.token && /^[a-z0-9.-]+$/i.test(target.host)))
     throw Error('Configure approved VPS guest image, region and isolated workspace targets.')
   const db=await openDatabase({url})
   try {
     while(!stop.aborted){
       for(const [workspace,target] of Object.entries(targets)){
-        try{await processRental(db,workspace,target,image,region)}
+        try{await processRental(db,workspace,target,images,region)}
         catch(error){console.error('VPS worker retry:',error.code??error.name)}
       }
       await sleep(5000,undefined,{signal:stop}).catch(()=>{})

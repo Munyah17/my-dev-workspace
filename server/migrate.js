@@ -79,6 +79,12 @@ export async function migrateGrok(tx) {
   if(!rows[0].installed) await tx.exec(await readFile(new URL('./grok.sql',import.meta.url),'utf8'))
 }
 
+export async function migrateVpsProfiles(tx) {
+  await tx.query('SELECT pg_advisory_xact_lock(231042015)')
+  const {rows}=await tx.query("SELECT to_regprocedure('workspace_private.vps_reserve_profile(text,uuid,text,text,integer,integer,text)') IS NOT NULL AS installed")
+  if(!rows[0].installed) await tx.exec(await readFile(new URL('./vps-profiles.sql',import.meta.url),'utf8'))
+}
+
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   const url = process.env.SUPABASE_ADMIN_DATABASE_URL
   if (!url) throw new Error('Set SUPABASE_ADMIN_DATABASE_URL for migrations.')
@@ -89,7 +95,10 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
         await migrateStackDeploy(tx)
         return migrateGrok(tx)
       }
-      if (process.argv.includes('--vps')) return migrateVps(tx)
+      if (process.argv.includes('--vps')) {
+        await migrateVps(tx)
+        return migrateVpsProfiles(tx)
+      }
       if (process.argv.includes('--workspace-tools')) {
         await migrateWorkspaceTools(tx)
         await migrateIntegrationCatalog(tx)

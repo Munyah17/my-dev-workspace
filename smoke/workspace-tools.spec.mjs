@@ -41,4 +41,8 @@ test('agency can find all AI providers and generate a printable proposal',async(
   await expect(page.getByText('Review the staging workflow.',{exact:true})).toBeVisible()
   await expect(page.getByRole('button',{name:'Print or save as PDF'})).toBeVisible()
   await expect(page.getByRole('link',{name:'Platform admin',exact:true})).toHaveCount(0)
+  await page.getByRole('navigation',{name:'Workspace',exact:true}).getByRole('link',{name:'Cloud VPS',exact:true}).click()
+  const profiles=page.locator('[aria-label="Server profiles"]')
+  await expect(profiles.locator('strong')).toHaveText(['Node.js','Laravel','NGINX','PHP','Debian','Ubuntu'])
+  await expect(page.getByRole('button',{name:'Create VPS',exact:true})).toHaveCount(0)
 })

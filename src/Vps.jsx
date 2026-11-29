@@ -7,13 +7,16 @@ const usd=value=>new Intl.NumberFormat(undefined,{style:'currency',currency:'USD
 export function Vps({api,revision,busy,action,platform}){
   const [workspace,setWorkspace]=useState('')
   const [duration,setDuration]=useState(60)
+  const [profile,setProfile]=useState('')
   const request=useRef(null)
   const {value,error}=useRecord(api,'vps'+(workspace?'?workspace='+encodeURIComponent(workspace):''),revision)
+  const available=value?.profiles?.filter(item=>item.available)??[]
+  const selected=available.find(item=>item.id===profile)??available[0]
   const reserve=event=>{
     event.preventDefault()
     const form=event.currentTarget
     const fields=Object.fromEntries(new FormData(form))
-    const payload={workspace:value.workspace,label:fields.label,sshKey:fields.sshKey,minutes:Number(fields.minutes),hourlyPriceMicros:value.hourlyPriceMicros}
+    const payload={workspace:value.workspace,label:fields.label,sshKey:fields.sshKey,minutes:Number(fields.minutes),profile:selected.id,hourlyPriceMicros:value.hourlyPriceMicros}
     const signature=JSON.stringify(payload)
     if(request.current?.signature!==signature) request.current={signature,id:crypto.randomUUID()}
     action(async()=>{
@@ -25,7 +28,6 @@ export function Vps({api,revision,busy,action,platform}){
   return <>
     <section className="panel">
       <h2>Prepaid VPS wallet</h2>
-      <p>The Linux guest includes NGINX for serving static files from <code>/srv/www</code>.</p>
       {error && <p className="error" role="alert">{error}</p>}
       {value && <>
         {value.workspaces.length>1 && <label>Workspace<select value={value.workspace} onChange={event=>setWorkspace(event.target.value)}>
@@ -35,7 +37,21 @@ export function Vps({api,revision,busy,action,platform}){
         <p>Usage is billed in USD by the minute, rounded up to a whole cent. Your wallet reserves the maximum charge before the server starts.</p>
         <p>Wallet credits are posted by a platform admin after settlement. Online top-up is unavailable.</p>
         {!value.enabled && <p>VPS pricing and rentals are unavailable for this workspace.</p>}
-        {value.enabled && <form className="fields" onSubmit={reserve}>
+        <div className="monitor-details">
+          <h3>Server profiles</h3>
+          <div className="settings-provider-grid" aria-label="Server profiles">
+            {value.profiles?.map(item=><article className="settings-provider" key={item.id}>
+              <strong>{item.name}</strong>
+              <small>{item.description}</small>
+              <small>{item.available ? hourlyUsd.format(value.hourlyPriceMicros/1000000)+' per hour' : 'Unavailable for rental'}</small>
+              {item.available && <button type="button" aria-pressed={selected?.id===item.id} onClick={()=>setProfile(item.id)}>
+                {selected?.id===item.id?'Selected':'Choose '+item.name}
+              </button>}
+            </article>)}
+          </div>
+        </div>
+        {selected && <form className="fields" onSubmit={reserve}>
+          <h3>Configure {selected.name}</h3>
           <label>Server name<input name="label" required maxLength="100" /></label>
           <label>Ed25519 SSH public key<textarea name="sshKey" required maxLength="120" /></label>
           <label>Maximum lifetime in minutes<input name="minutes" type="number" min="15" max="1440" required value={duration} onChange={event=>setDuration(event.target.value)} /></label>
@@ -50,7 +66,9 @@ export function Vps({api,revision,busy,action,platform}){
       <h2>My servers <button disabled={busy} onClick={()=>action(async()=>{})}>Refresh</button></h2>
       {value.rentals.length===0 && <p>No servers yet.</p>}
       {value.rentals.map(item=><div className="row" key={item.id}>
-        <div><strong>{item.label}</strong><small>{item.state.replaceAll('_',' ')} · {item.charged===null?usd(item.reserved)+' reserved':usd(item.charged)+' charged'}</small>
+        <div><strong>{item.label}</strong><small>{value.profiles?.find(profile=>profile.id===item.profile)?.name??'Linux'} · {item.state.replaceAll('_',' ')} · {item.charged===null?usd(item.reserved)+' reserved':usd(item.charged)+' charged'}</small>
+          {item.state==='running' && item.host && value.profiles?.some(profile=>profile.id===item.profile&&profile.web) &&
+            <small><a href={'https://'+item.host} target="_blank" rel="noreferrer">Open site</a></small>}
           {item.state==='running' && item.host && <small>SSH <code>ssh root@{item.host}</code> · Ends {new Date(item.ends_at).toLocaleString()}</small>}
         </div>
         {['queued','running'].includes(item.state) && <button disabled={busy} onClick={()=>{
