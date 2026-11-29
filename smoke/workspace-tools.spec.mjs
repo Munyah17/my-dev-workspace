@@ -6,7 +6,7 @@ test('agency can find all AI providers and generate a printable proposal',async(
   await page.getByRole('link',{name:'Workspace settings',exact:true}).click()
   await expect(page.getByRole('heading',{name:'Integrations',exact:true})).toBeVisible()
   const viewport=page.viewportSize()
-  expect((await page.locator('.sidebar').boundingBox()).height).toBeLessThanOrEqual(viewport.height)
+  expect((await page.locator('.desktop-sidebar').boundingBox()).height).toBeLessThanOrEqual(viewport.height)
   for(const provider of ['Devin','Cursor','Claude','Codex','ChatGPT','Grok','Vercel','Supabase','Cloudflare','Firebase','Netlify','WHM','cPanel','Stripe','Sentry','GitHub Actions']) await expect(page.locator('#configure-provider strong').getByText(provider,{exact:true})).toBeVisible()
   await page.getByRole('button',{name:'Add integration',exact:true}).click()
   await expect(page.getByLabel('API key',{exact:true})).toHaveAttribute('type','password')

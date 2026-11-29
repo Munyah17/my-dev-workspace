@@ -97,7 +97,23 @@
 .workspace>main{min-width:0}
 .settings-nav button{flex:none;white-space:nowrap;border-color:transparent}
 .settings-nav button[aria-pressed="true"]{background:var(--selection);color:var(--accent)}
+.topbar-title{display:flex;align-items:center;gap:.65rem;min-width:0}
+.menu-trigger{display:none}
+.mobile-drawer{position:fixed;inset:0 auto 0 0;margin:0;padding:0;border:0;width:min(86vw,320px);max-width:none;height:100dvh;max-height:none;background:var(--surface);color:var(--ink)}
+.mobile-drawer::backdrop{background:rgb(10 19 38 / 58%)}
+.mobile-sidebar{position:relative;height:100%;border-right:0}
+.mobile-sidebar .brand,.mobile-sidebar .account{flex-shrink:0}
+.drawer-close{position:absolute;top:.52rem;right:.65rem;padding:.25rem .55rem;font-size:1.3rem;line-height:1}
 @media(max-width:620px){
-  .sidebar nav{flex-wrap:nowrap;overflow-x:auto;padding-block:.15rem;scrollbar-width:thin}
-  .sidebar nav a{flex:none;white-space:nowrap}
+  .desktop-sidebar{display:none}
+  .menu-trigger{display:grid;place-items:center;width:44px;height:44px;padding:0;flex:none;font-size:1.2rem}
+  .mobile-sidebar{padding-top:1.1rem}
+  .mobile-sidebar .brand{max-width:calc(100% - 35px)}
+  .mobile-sidebar nav{display:grid;overflow-y:auto;min-height:0;padding-right:.2rem;scrollbar-width:thin}
+  .mobile-sidebar nav a{padding:.68rem .5rem}
+  body:has(.mobile-drawer[open]){overflow:hidden}
+}
+@media(prefers-reduced-motion:no-preference){
+  .mobile-drawer[open]{animation:show-workspace-drawer .2s ease-out}
+  @keyframes show-workspace-drawer{from{transform:translateX(-100%)}to{transform:translateX(0)}}
 }

@@ -3,7 +3,7 @@ import { Accounting,DeveloperTools,PlatformAdmin } from './WorkspaceTools.jsx'
 import { Inventory, OperationsAttention, Orders, Transactions } from './Operations.jsx'
 import { Billing, BillingAttention, CRM } from './Billing.jsx'
 import { useRecord } from './useRecord.js'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import './App.css'
 import { Apps, Incident, NeedsAttention } from './Monitoring.jsx'
 import { DueTasks, Integrations, ReleaseAttention, ReleaseBoard, TaskBoard, TicketMaintenance } from './Maintenance.jsx'
@@ -64,8 +64,18 @@ export default function App() {
   const [detailError, setDetailError] = useState('')
   const [busy, setBusy] = useState(false)
   const [revision, setRevision] = useState(0)
+  const mobileMenu=useRef(null)
+  const [menuOpen,setMenuOpen]=useState(false)
+
+  useEffect(()=>{
+    const desktop=window.matchMedia('(min-width: 621px)')
+    const closeOnDesktop=event=>{ if(event.matches) mobileMenu.current?.close() }
+    desktop.addEventListener('change',closeOnDesktop)
+    return ()=>desktop.removeEventListener('change',closeOnDesktop)
+  },[])
 
   function clearSession() {
+    setMenuOpen(false)
     setUser(null)
     setRefreshError('')
     setTickets([])
@@ -86,7 +96,7 @@ export default function App() {
   }, [theme])
 
   useEffect(() => {
-    const change = () => { setRoute(currentRoute()); setError(''); window.scrollTo(0,0) }
+    const change = () => { mobileMenu.current?.close(); setRoute(currentRoute()); setError(''); window.scrollTo(0,0) }
     window.addEventListener('hashchange', change)
     api('config').then(result => setDemo(result.demo)).catch(() => {})
     api('me').then(setUser).catch(problem => { setUser(null); if (problem.status !== 401) setError(problem.message) })
@@ -211,11 +221,10 @@ export default function App() {
   const unread = notifications.filter(item => !item.read)
   const displayedTickets = query.trim() ? searchResults ?? [] : tickets
   const settingsSection=Object.hasOwn(settingsSections,route.id)?route.id:'integrations'
-  return <div className="workspace">
-    <aside className="sidebar">
+  const navigation=<>
       <Brand compact />
       <nav aria-label="Workspace">{Object.entries(sections).filter(([key]) => key !== 'incident' && (key==='platform' ? platform.value?.allowed : (['crm','inventory','transactions','erp'].includes(key) ? user.billing : ['billing','orders'].includes(key) || ['today','inbox'].includes(key) || user.agency))).map(([key, label]) =>
-        <a key={key} href={'#' + key} aria-current={section === key ? 'page' : undefined}><span aria-hidden="true">{({today:'◉',inbox:'▤',maintenance:'◇',apps:'▦',tasks:'☑',settings:'⚙',releases:'▣',crm:'♙',billing:'▤',orders:'▣',inventory:'▦',transactions:'◈',erp:'▦',platform:'▤'})[key]}</span>{label}</a>
+        <a key={key} href={'#' + key} onClick={()=>mobileMenu.current?.close()} aria-current={section === key ? 'page' : undefined}><span aria-hidden="true">{({today:'◉',inbox:'▤',maintenance:'◇',apps:'▦',tasks:'☑',settings:'⚙',releases:'▣',crm:'♙',billing:'▤',orders:'▣',inventory:'▦',transactions:'◈',erp:'▦',platform:'▤'})[key]}</span>{label}</a>
       )}</nav>
       <div className="account">
         <div className="avatar" aria-hidden="true">{user.name.slice(0, 1)}</div>
@@ -225,9 +234,25 @@ export default function App() {
           clearSession()
         })}>Sign out</button>
       </div>
-    </aside>
+  </>
+  return <div className="workspace">
+    <aside className="sidebar desktop-sidebar">{navigation}</aside>
+    <dialog ref={mobileMenu} id="mobile-workspace-menu" className="mobile-drawer" aria-label="Workspace menu"
+      onClose={()=>setMenuOpen(false)} onClick={event=>{if(event.target===event.currentTarget) event.currentTarget.close()}}>
+      <div className="sidebar mobile-sidebar">
+        <button className="drawer-close" aria-label="Close workspace menu" onClick={()=>mobileMenu.current?.close()}>×</button>
+        {navigation}
+      </div>
+    </dialog>
     <main className="main">
-      <header className="topbar"><span>{sections[section]}</span><div className="topbar-actions">
+      <header className="topbar"><div className="topbar-title">
+        <button className="menu-trigger" aria-label="Open workspace menu" aria-haspopup="dialog" aria-expanded={menuOpen}
+          aria-controls="mobile-workspace-menu" onClick={()=>{
+            mobileMenu.current.showModal()
+            setMenuOpen(true)
+          }}><span aria-hidden="true">☰</span></button>
+        <span>{sections[section]}</span>
+      </div><div className="topbar-actions">
         {demo && <span className="badge demo-badge">Demo workspace</span>}<ThemeSwitch theme={theme} onChange={setTheme} />
       </div></header>
       <div className="content">
