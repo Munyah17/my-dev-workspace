@@ -57,6 +57,11 @@ function workflowFields(body) {
   return [JSON.stringify(steps),JSON.stringify(cleanup), secret, body.writes === true]
 }
 
+const pipelineConfig=body=>({
+  heartbeat: number(body.heartbeatAge??120,30,86400),
+  progress: number(body.progressAge??300,30,86400),
+})
+
 export async function monitoringRoute(tx, { method, pathname, body, account, addMessage }) {
   const [, , section, id, action, extra] = pathname.split('/')
   if (section !== 'monitoring') return undefined
@@ -65,7 +70,7 @@ export async function monitoringRoute(tx, { method, pathname, body, account, add
   if (extra) throw issue(404, 'Monitoring record not found.')
   if (method === 'GET' && section && !id) {
     const { rows: monitors } = await tx.query(`
-      SELECT m.id,m.project_id,p.name AS project,m.environment,m.kind,m.name,m.health,m.paused,m.needs_attention,
+      SELECT m.id,m.project_id,p.name AS project,m.environment,m.kind,m.pipeline_config,m.name,m.health,m.paused,m.needs_attention,
         m.last_check,m.last_observation,m.next_due,m.interval_seconds,m.timeout_seconds,m.expected_status,m.phrase,m.url,m.failure_threshold,m.recovery_threshold,
         heartbeat.observed_at AS heartbeat,
         (NOT m.paused AND (heartbeat.observed_at IS NULL OR heartbeat.observed_at<now()-interval '3 minutes'
@@ -105,7 +110,8 @@ export async function monitoringRoute(tx, { method, pathname, body, account, add
     const allowed = await tx.query('SELECT id FROM projects WHERE id=$1 AND project_allowed(id,true)', [project])
     if (!allowed.rows.length) throw issue(404, 'Project not found.')
     const environment = body.environment
-    const kind = body.kind
+    const pipeline = body.kind==='pipeline'
+    const kind = pipeline?'availability':body.kind
     if (!['Production','Staging'].includes(environment) || !['availability','workflow'].includes(kind)) throw issue(400, 'Select a check type and environment.')
     let url
     try { url = monitorUrl(body.url).href } catch { throw issue(400, 'Enter a public HTTPS URL on port 443.') }
@@ -119,11 +125,11 @@ export async function monitoringRoute(tx, { method, pathname, body, account, add
     }
     await tx.query('INSERT INTO monitor_environments VALUES($1,$2) ON CONFLICT DO NOTHING', [project,environment])
     const { rows } = await tx.query(`
-      INSERT INTO monitors(project_id,environment,kind,name,url,expected_status,phrase,interval_seconds,timeout_seconds,failure_threshold,recovery_threshold,workflow_id)
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id`, [
+      INSERT INTO monitors(project_id,environment,kind,name,url,expected_status,phrase,interval_seconds,timeout_seconds,failure_threshold,recovery_threshold,workflow_id,pipeline_config)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id`, [
       project,environment,kind,text(body.name,120),url,number(body.expectedStatus ?? 200,200,599),
       body.phrase ? text(body.phrase,300) : null,number(body.interval ?? (kind === 'availability' ? 300 : 900),60,86400),
-      number(body.timeout ?? (kind === 'availability' ? 10 : 60),2,120),number(body.failures ?? 2,1,10),number(body.recoveries ?? 1,1,10),workflow,
+      number(body.timeout ?? (kind === 'availability' ? 10 : 60),2,120),number(body.failures ?? 2,1,10),number(body.recoveries ?? 1,1,10),workflow,pipeline?pipelineConfig(body):null,
     ])
     return rows[0]
   }
@@ -168,7 +174,7 @@ export async function monitoringRoute(tx, { method, pathname, body, account, add
   }
   if (id === 'monitor') {
     const monitor = identifier(action)
-    const { rows: [record] } = await tx.query('SELECT id,paused FROM monitors WHERE id=$1', [monitor])
+    const { rows: [record] } = await tx.query('SELECT id,paused,pipeline_config FROM monitors WHERE id=$1', [monitor])
     if (!record) throw issue(404, 'Monitor not found.')
     if (method === 'GET') {
       const { rows: history } = await tx.query(`SELECT id,state,scheduled_for,finished_at,outcome,duration_ms,step,expected,actual,attempts,planned,
@@ -183,9 +189,9 @@ export async function monitoringRoute(tx, { method, pathname, body, account, add
         await tx.query('UPDATE monitors SET paused=$2,next_due=CASE WHEN $2 THEN next_due ELSE now() END WHERE id=$1', [monitor,body.paused === true])
       } else if (body.operation === 'settings') {
         await tx.query(`UPDATE monitors SET interval_seconds=$2,timeout_seconds=$3,expected_status=$4,phrase=$5,
-          failure_threshold=$6,recovery_threshold=$7,next_due=least(next_due,now()+make_interval(secs=>$2)) WHERE id=$1`, [
+          failure_threshold=$6,recovery_threshold=$7,pipeline_config=$8,next_due=least(next_due,now()+make_interval(secs=>$2)) WHERE id=$1`, [
           monitor,number(body.interval,60,86400),number(body.timeout,2,120),number(body.expectedStatus,200,599),
-          body.phrase ? text(body.phrase,300) : null,number(body.failures,1,10),number(body.recoveries,1,10),
+          body.phrase ? text(body.phrase,300) : null,number(body.failures,1,10),number(body.recoveries,1,10),record.pipeline_config?pipelineConfig(body):null,
         ])
       } else if (body.operation === 'maintenance') {
         const start = Date.parse(body.start)

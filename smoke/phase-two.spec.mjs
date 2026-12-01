@@ -27,4 +27,15 @@ test('agency adds and queues a monitor while another client sees no monitoring r
   } finally {
     await phone.close()
   }
+  await page.getByRole('link', { name: 'Apps' }).click()
+  await page.getByRole('button', { name: 'Add monitor' }).click()
+  await page.getByRole('combobox', { name: 'App', exact: true }).selectOption('gents-staff')
+  await page.getByLabel('Check type').selectOption('pipeline')
+  await page.getByLabel('Monitor name').fill('Worker pipeline ' + Date.now())
+  await page.getByLabel('Public HTTPS URL').fill('https://worker-fixture.example.test/health')
+  await page.getByLabel('Maximum test progress age (seconds)').fill('450')
+  await page.getByRole('button', { name: 'Save monitor' }).click()
+  await expect(page.getByText('Pipeline pass rate', { exact: false })).toBeVisible()
+  await page.getByText('Check settings', { exact: true }).click()
+  await expect(page.getByLabel('Maximum test progress age (seconds)')).toHaveValue('450')
 })

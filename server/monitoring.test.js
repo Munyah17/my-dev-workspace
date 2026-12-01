@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { initialize } from './api.js'
 import { openDatabase, scopedTransaction } from './database.js'
+import { evaluatePipeline } from '../worker/pipeline.js'
 import { monitoringRoute } from './monitoring.js'
 
 test('monitor jobs recover leases, classify incidents, deduplicate alerts and preserve organization boundaries', async () => {
@@ -136,6 +137,31 @@ test('monitor jobs recover leases, classify incidents, deduplicate alerts and pr
     assert.equal(await claim('availability'),null)
     assert.ok((await request(owner,path)).recovered_at)
     await assert.rejects(request(owner,path,{operation:'recheck'}),{status:409})
+    const {id:pipeline}=await request(owner,'/monitors',{...fixture,kind:'pipeline',name:'Location forwarding',heartbeatAge:120,progressAge:300})
+    assert.equal(await claim('availability'),null)
+    const sample=milliseconds=>{
+      const observed=new Date(milliseconds).toISOString()
+      return {heartbeatAt:observed,receivedAt:observed,processedAt:observed,deliveredAt:observed}
+    }
+    const runPipeline=async getPayload=>{
+      await first('UPDATE monitors SET next_due=clock_timestamp() WHERE id=$1',[pipeline])
+      const job=await claim('pipeline')
+      assert.equal(job.monitor.id,pipeline)
+      const now=Date.now()
+      const result=evaluatePipeline(getPayload(now,job.recoveryAfter),job.monitor.pipeline_config,now,job.recoveryAfter)
+      assert.equal((await worker('SELECT finish_monitor($1,$2,$3) AS saved',[job.run,job.lease,result])).saved,true)
+      return result
+    }
+    const stalled=now=>({...sample(now),deliveredAt:new Date(now-360000).toISOString()})
+    assert.equal((await runPipeline(stalled)).step,'Test output delivered')
+    assert.equal((await runPipeline(stalled)).outcome,'failure')
+    const incidentRow=(await request(owner,'')).incidents.find(item=>item.monitor_id===pipeline)
+    assert.ok(incidentRow)
+    const beforeRecovery=await runPipeline((now,since)=>({...sample(now),deliveredAt:new Date(since).toISOString()}))
+    assert.equal(beforeRecovery.expected,'A new delivery after the incident began')
+    assert.equal((await runPipeline((now,since)=>sample(Math.max(now,Date.parse(since)+1)))).outcome,'pass')
+    assert.ok((await request(owner,'/incident/'+incidentRow.id)).recovered_at)
+    assert.equal((await runPipeline(()=>({}))).outcome,'monitor_error')
   } finally {
     await db.close()
   }

@@ -202,3 +202,18 @@ The production health workflow in GitHub Actions runs independently of MyDev and
 Install the health function with `npm run monitor:migrate`. From an active client-app incident, use **Queue recovery check** after a service has been restored. The existing worker runs the original read-only check and records the result in incident history. Recovery follows the monitor's configured threshold. Production restarts and rollbacks continue through authorized provider and release processes.
 
 Operators can run **Recover MyDev monitoring worker** from GitHub Actions during a MyDev incident. Configure the `mydev-worker-recovery` GitHub environment with required reviewers, an app-scoped `FLY_WORKER_TOKEN` secret, and the `FLY_WORKER_MACHINE_ID` variable for the existing MyDev monitoring Machine. This action requires a healthy API and database, starts only the preselected Machine when Fly confirms it is stopped, and checks for fresh heartbeats. It makes one start attempt and records the workflow result. The scheduled health workflow only observes.
+
+### Monitor a worker pipeline
+
+In Apps, add a **Worker pipeline** monitor for the project's staging or production environment. Use a public HTTPS endpoint on port 443 that returns HTTP 200 and the following JSON timestamp fields. Keep the endpoint read-only and free of coordinates, tracker IDs, customer data, and credentials.
+
+| Field | Producer |
+| --- | --- |
+| `heartbeatAt` | Timestamp written periodically by the monitored worker, independent of input traffic |
+| `receivedAt` | Most recent dedicated test input received |
+| `processedAt` | Most recent dedicated test input successfully processed |
+| `deliveredAt` | Most recent test delivery acknowledged by the destination, correlated to the same test input through the pipeline |
+
+Each field is an ISO 8601 UTC timestamp, or JSON `null` if the stage has never been observed. Update these times when the actual events occur and serve the current stored values. Use `Cache-Control: no-store` on the endpoint. Choose freshness limits based on the test sender's cadence and normal processing latency. Use a dedicated test sender for AeroTrack so real trackers going into sleep mode do not affect the pipeline's health signal.
+
+A stalled stage opens the existing project-scoped incident after its configured failure threshold. Malformed responses and HTTP 4xx require monitor attention. Recovery requires fresh observations and a delivery timestamp later than the incident's first observed failure. The monitor performs read-only checks without issuing restarts. Apply `npm run monitor:migrate` and deploy the updated Fly monitoring worker. Older workers cannot claim pipeline jobs.

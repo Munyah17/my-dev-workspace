@@ -1,3 +1,4 @@
+import { checkPipeline } from './pipeline.js'
 import { vpsLane } from './vps.js'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { openDatabase, scopedTransaction } from '../server/database.js'
@@ -11,7 +12,8 @@ export async function execute(job) {
   const start = Date.now()
   let result
   try {
-    if (monitor.kind === 'workflow') result = await browserCheck(monitor, workflow)
+    if (monitor.pipeline_config) result = await checkPipeline(monitor,job.recoveryAfter)
+    else if (monitor.kind === 'workflow') result = await browserCheck(monitor, workflow)
     else {
       const observation = await httpsObservation(monitor.url, {
         signal: AbortSignal.timeout(monitor.timeout_seconds * 1000), phrase: monitor.phrase,
@@ -26,7 +28,7 @@ export async function execute(job) {
   } catch (error) {
     const failed = error.name === 'TimeoutError' || error.name === 'AbortError' ||
       ['ECONNRESET','ECONNREFUSED','ETIMEDOUT','EHOSTUNREACH','ENOTFOUND'].includes(error.code)
-    result = { outcome: failed ? 'failure' : 'monitor_error', actual: failed ? 'The endpoint could not be reached in time.' : 'The check destination or runner configuration is invalid.' }
+    result = { step:monitor.pipeline_config?'Pipeline health endpoint':undefined,outcome: failed ? 'failure' : 'monitor_error', actual: failed ? 'The endpoint could not be reached in time.' : 'The check destination or runner configuration is invalid.' }
   }
   return { ...result, duration: Date.now() - start }
 }
@@ -41,7 +43,7 @@ const query = (sql, values) => scopedTransaction(db, tx => tx.query(sql, values)
 async function lane(kind) {
   while (!stop.signal.aborted) {
     try {
-      await query('SELECT monitor_heartbeat($1)', [kind])
+      if(kind!=='pipeline') await query('SELECT monitor_heartbeat($1)', [kind])
       const { rows: [{ job }] } = await query('SELECT claim_monitor($1) AS job', [kind])
       if (job) {
         const result = await execute(job)
@@ -56,7 +58,7 @@ async function lane(kind) {
 }
 
 try {
-  await Promise.all([lane('availability'), lane('workflow'), maintenanceLane(process.env.MAINTENANCE_DATABASE_URL,stop.signal),billingLane(process.env.BILLING_DATABASE_URL,stop.signal),vpsLane(process.env.VPS_DATABASE_URL,stop.signal).catch(error=>console.error('VPS lane stopped:',error.code??error.name))])
+  await Promise.all([lane('availability'), lane('workflow'), lane('pipeline'), maintenanceLane(process.env.MAINTENANCE_DATABASE_URL,stop.signal),billingLane(process.env.BILLING_DATABASE_URL,stop.signal),vpsLane(process.env.VPS_DATABASE_URL,stop.signal).catch(error=>console.error('VPS lane stopped:',error.code??error.name))])
 } finally {
   await db.close()
 }

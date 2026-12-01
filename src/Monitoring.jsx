@@ -34,6 +34,10 @@ function CheckSettings({ monitor, kind, formKey }) {
     <label>Timeout (seconds)<input name="timeout" type="number" min="2" max="120" defaultValue={monitor?.timeout_seconds ?? (kind === 'workflow' ? 60 : 10)} required /></label>
     <label>Failures to open incident<input name="failures" type="number" min="1" max="10" defaultValue={monitor?.failure_threshold ?? 2} required /></label>
     <label>Successes to recover<input name="recoveries" type="number" min="1" max="10" defaultValue={monitor?.recovery_threshold ?? 1} required /></label>
+    {kind === 'pipeline' && <>
+      <label>Maximum heartbeat age (seconds)<input name="heartbeatAge" type="number" min="30" max="86400" defaultValue={monitor?.pipeline_config?.heartbeat??120} required /></label>
+      <label>Maximum test progress age (seconds)<input name="progressAge" type="number" min="30" max="86400" defaultValue={monitor?.pipeline_config?.progress??300} required /></label>
+    </>}
     {kind === 'availability' && <>
       <label>Expected HTTP status<input name="expectedStatus" type="number" min="200" max="599" defaultValue={monitor?.expected_status ?? 200} required /></label>
       <label>Expected page phrase<input name="phrase" maxLength="300" defaultValue={monitor?.phrase ?? ''} /></label>
@@ -44,6 +48,8 @@ function CheckSettings({ monitor, kind, formKey }) {
 const settings = fields => ({
   interval: Number(fields.get('interval')), timeout: Number(fields.get('timeout')),
   failures: Number(fields.get('failures')), recoveries: Number(fields.get('recoveries')),
+  heartbeatAge: fields.has('heartbeatAge')?Number(fields.get('heartbeatAge')):undefined,
+  progressAge: fields.has('progressAge')?Number(fields.get('progressAge')):undefined,
   expectedStatus: Number(fields.get('expectedStatus') ?? 200), phrase: fields.get('phrase'),
 })
 
@@ -124,13 +130,14 @@ export function Apps({ data, id, api, revision, busy, action }) {
       </details>}
       {adding && <>
         <form className="fields" onSubmit={create}>
-          <label>Check type<select value={kind} onChange={event => setKind(event.target.value)}><option value="availability">Availability</option><option value="workflow">Browser workflow</option></select></label>
+          <label>Check type<select value={kind} onChange={event => setKind(event.target.value)}><option value="availability">Availability</option><option value="workflow">Browser workflow</option><option value="pipeline">Worker pipeline</option></select></label>
           <label>Environment<select name="environment" defaultValue="Staging"><option>Staging</option><option>Production</option></select></label>
           <label>Monitor name<input name="name" maxLength="120" required /></label>
           <label>Public HTTPS URL<input name="url" type="url" placeholder="https://example.com" required /></label>
           {kind === 'workflow' && <label>Saved workflow<select name="workflow" required defaultValue=""><option value="" disabled>Choose a workflow</option>
             {workflows.value?.filter(item => item.project_id === project).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
           </select></label>}
+          {kind==='pipeline' && <p>Use a read-only JSON health URL backed by a dedicated test signal. MyDev checks heartbeat, input, processing, and delivery freshness.</p>}
           <CheckSettings kind={kind} formKey={kind} />
           <button className="primary" disabled={busy || !project}>Save monitor</button>
         </form>
@@ -147,7 +154,7 @@ export function Apps({ data, id, api, revision, busy, action }) {
         </details>}
       </>}
       {data?.monitors.map(item => <a className={'row ticket-link' + (id === item.id ? ' active' : '')} href={'#apps/' + item.id} key={item.id}>
-        <div><strong>{item.project} · {item.name}</strong><small>{item.environment} · {item.kind === 'availability' ? 'Availability' : 'Workflow'} · Last check {formatDate(item.last_check)}</small></div>
+        <div><strong>{item.project} · {item.name}</strong><small>{item.environment} · {item.pipeline_config?'Worker pipeline':item.kind === 'availability' ? 'Availability' : 'Workflow'} · Last check {formatDate(item.last_check)}</small></div>
         <span className="badge">{item.paused ? 'Paused' : item.needs_attention ? 'Needs attention' : item.stale ? 'Stale' : item.health}</span>
       </a>)}
       {data && !data.monitors.length && <p className="empty">No monitors yet.</p>}
@@ -162,7 +169,7 @@ export function Apps({ data, id, api, revision, busy, action }) {
         <div><dt>Last worker heartbeat</dt><dd>{formatDate(selected.heartbeat)}</dd></div>
         <div><dt>Response time</dt><dd>{selected.duration_ms == null ? '—' : selected.duration_ms + ' ms'}</dd></div>
         <div><dt>Next check</dt><dd>{selected.paused ? 'Paused' : formatDate(selected.next_due)}</dd></div>
-        <div><dt>{selected.kind === 'availability' ? 'Observed uptime' : 'Workflow pass rate'} · Last 7 days</dt><dd>{percent(selected.passed,selected.observed)}</dd></div>
+        <div><dt>{selected.pipeline_config?'Pipeline pass rate':selected.kind === 'availability' ? 'Observed uptime' : 'Workflow pass rate'} · Last 7 days</dt><dd>{percent(selected.passed,selected.observed)}</dd></div>
         <div><dt>Estimated scheduled coverage · Last 7 days</dt><dd>{percent(selected.observed,selected.expected_samples)} · {selected.observed} observed / {selected.expected_samples} expected</dd></div>
       </dl>
       <div className="monitor-actions">
@@ -173,7 +180,7 @@ export function Apps({ data, id, api, revision, busy, action }) {
         <form className="fields" onSubmit={event => {
           event.preventDefault()
           save('monitoring/monitor/' + id,{ operation: 'settings', ...settings(new FormData(event.currentTarget)) })
-        }}><CheckSettings monitor={selected} kind={selected.kind} /><button disabled={busy}>Save settings</button></form>
+        }}><CheckSettings monitor={selected} kind={selected.pipeline_config?'pipeline':selected.kind} /><button disabled={busy}>Save settings</button></form>
       </details>
       <details className="monitor-details"><summary>Schedule maintenance</summary>
         <form className="fields" onSubmit={event => {

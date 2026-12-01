@@ -91,6 +91,13 @@ export async function migratePlatformHealth(tx) {
   if(!rows[0].installed) await tx.exec(await readFile(new URL('./platform-health.sql',import.meta.url),'utf8'))
 }
 
+export async function migratePipelineMonitoring(tx) {
+  await tx.query('SELECT pg_advisory_xact_lock(231042017)')
+  const {rows}=await tx.query(`SELECT pg_get_functiondef('workspace_private.claim_monitor(text)'::regprocedure)
+    LIKE '%Pipeline scheduling is separate%' AS installed`)
+  if(!rows[0].installed) await tx.exec(await readFile(new URL('./pipeline-monitoring.sql',import.meta.url),'utf8'))
+}
+
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   const url = process.env.SUPABASE_ADMIN_DATABASE_URL
   if (!url) throw new Error('Set SUPABASE_ADMIN_DATABASE_URL for migrations.')
@@ -117,6 +124,7 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
         return migrateBillingEditor(tx)
       }
       await migrateMonitoring(tx)
+      await migratePipelineMonitoring(tx)
       await migratePlatformHealth(tx)
       if (process.argv.includes('--maintenance')) await migrateMaintenance(tx)
     })

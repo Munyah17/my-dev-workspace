@@ -103,7 +103,7 @@ export async function maintenanceRoute(tx, { method, pathname, body, account }) 
       if (!refs.test(body.secretRef ?? '')) throw fail(400, 'Use an uppercase credential reference.')
       const setup = config(provider,body.configuration)
       if (provider === 'cpanel') {
-        const [monitor] = await query(`SELECT m.id,m.url,m.kind,coalesce(w.writes,false) AS writes,
+        const [monitor] = await query(`SELECT m.id,m.url,m.kind,m.pipeline_config,coalesce(w.writes,false) AS writes,
           EXISTS(SELECT 1 FROM jsonb_array_elements(w.steps) WITH ORDINALITY fresh(step,position)
             JOIN jsonb_array_elements(w.steps) WITH ORDINALITY assertion(step,position) ON assertion.position>fresh.position
             WHERE fresh.step->>'action'='fresh' AND assertion.step->>'action'='assert') AS fresh_check
@@ -113,7 +113,7 @@ export async function maintenanceRoute(tx, { method, pathname, body, account }) 
         const [failureStep] = environment === 'Staging' ? await query(`SELECT 1 FROM monitors m JOIN workflows w ON w.id=m.workflow_id
           JOIN LATERAL jsonb_array_elements(w.steps) step ON step->>'label'=$2 AND step->>'action'='assert'
           WHERE m.id=$1`,[setup.monitor,setup.failureStep]) : [true]
-        if (!failureStep || !monitor || new URL(monitor.url).origin !== setup.origin || (environment === 'Staging' && (monitor.kind !== 'workflow' || !monitor.fresh_check)) ||
+        if (!failureStep || !monitor || monitor.pipeline_config || new URL(monitor.url).origin !== setup.origin || (environment === 'Staging' && (monitor.kind !== 'workflow' || !monitor.fresh_check)) ||
           (environment === 'Production' && monitor.writes)) throw fail(400, 'Choose a same-origin staging workflow with a fresh-session assertion or a production-safe check for this project.')
       }
       const [connection] = await query(`INSERT INTO maintenance_connections(project_id,provider,environment,account_name,configuration,secret_ref,created_by)

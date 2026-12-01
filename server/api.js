@@ -5,7 +5,7 @@ import { billingRoute } from './billing.js'
 import { createHash, randomBytes, scryptSync } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { openDatabase, scopedTransaction } from './database.js'
-import { migrateAgencyIntegrations, migrateBilling, migrateBillingEditor, migrateGrok, migrateIntegrationCatalog, migrateIntegrationCredentials, migrateMaintenance, migrateMonitoring, migrateOperations, migratePlatformHealth, migrateStackDeploy, migrateVps, migrateVpsProfiles, migrateWorkspaceTools } from './migrate.js'
+import { migrateAgencyIntegrations, migrateBilling, migrateBillingEditor, migrateGrok, migrateIntegrationCatalog, migrateIntegrationCredentials, migrateMaintenance, migrateMonitoring, migrateOperations, migratePipelineMonitoring, migratePlatformHealth, migrateStackDeploy, migrateVps, migrateVpsProfiles, migrateWorkspaceTools } from './migrate.js'
 import { monitoringReady, monitoringRoute } from './monitoring.js'
 import { maintenanceRoute } from './maintenance.js'
 
@@ -35,6 +35,7 @@ export async function initialize(db, demo) {
     const { rows } = await tx.query("SELECT to_regclass('workspace_private.workspaces') AS initialized")
     if (!rows[0].initialized) await tx.exec(await readFile(migration, 'utf8'))
     await migrateMonitoring(tx)
+    await migratePipelineMonitoring(tx)
     await migratePlatformHealth(tx)
     await migrateMaintenance(tx)
     await migrateBilling(tx)
