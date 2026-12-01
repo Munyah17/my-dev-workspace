@@ -5,7 +5,7 @@ import { billingRoute } from './billing.js'
 import { createHash, randomBytes, scryptSync } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { openDatabase, scopedTransaction } from './database.js'
-import { migrateAgencyIntegrations, migrateBilling, migrateBillingEditor, migrateGrok, migrateIntegrationCatalog, migrateIntegrationCredentials, migrateMaintenance, migrateMonitoring, migrateOperations, migrateStackDeploy, migrateVps, migrateVpsProfiles, migrateWorkspaceTools } from './migrate.js'
+import { migrateAgencyIntegrations, migrateBilling, migrateBillingEditor, migrateGrok, migrateIntegrationCatalog, migrateIntegrationCredentials, migrateMaintenance, migrateMonitoring, migrateOperations, migratePlatformHealth, migrateStackDeploy, migrateVps, migrateVpsProfiles, migrateWorkspaceTools } from './migrate.js'
 import { monitoringReady, monitoringRoute } from './monitoring.js'
 import { maintenanceRoute } from './maintenance.js'
 
@@ -35,6 +35,7 @@ export async function initialize(db, demo) {
     const { rows } = await tx.query("SELECT to_regclass('workspace_private.workspaces') AS initialized")
     if (!rows[0].initialized) await tx.exec(await readFile(migration, 'utf8'))
     await migrateMonitoring(tx)
+    await migratePlatformHealth(tx)
     await migrateMaintenance(tx)
     await migrateBilling(tx)
     await migrateBillingEditor(tx)
@@ -143,6 +144,20 @@ export async function createApi({ dataDir, demo = false, supabase } = {}) {
           if (['cross-site', 'same-site'].includes(req.headers['sec-fetch-site'])) throw fail(403, 'Cross-origin request denied.')
           if (req.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json')
             throw fail(415, 'Expected application/json.')
+        }
+        if (method === 'GET' && url === '/api/health') {
+          try {
+            const checks=await transaction(async tx=>{
+              await tx.exec("SET LOCAL statement_timeout = '3s'")
+              const {rows:[worker]}=await tx.query('SELECT platform_monitoring_health() AS status')
+              await tx.exec('SET LOCAL ROLE workspace_app')
+              await tx.query('SELECT id FROM projects LIMIT 0')
+              return worker.status
+            })
+            return send(200,{status:checks==='healthy'?'healthy':'degraded',api:'healthy',database:'healthy',monitoring:checks})
+          } catch {
+            return send(503,{status:'unavailable'})
+          }
         }
         if (method === 'GET' && url === '/api/config') return send(200, { demo })
         if (method === 'POST' && url === '/api/demo-login' && !demo) throw fail(404, 'Page not found.')

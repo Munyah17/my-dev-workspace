@@ -127,12 +127,16 @@ export async function monitoringRoute(tx, { method, pathname, body, account, add
     ])
     return rows[0]
   }
+  const queueCheck=async(monitor,paused)=>{
+    if(paused) throw issue(409,'Resume the monitor before running a check.')
+    await tx.query('INSERT INTO check_runs(monitor_id,manual) VALUES($1,true) ON CONFLICT DO NOTHING',[monitor])
+  }
   if (id === 'incident') {
     const incident = identifier(action)
     const { rows: [record] } = await tx.query(`
-      SELECT i.*,r.finished_at AS last_failure_at,m.name,m.kind,m.environment,p.name AS project,r.step,r.expected,r.actual
+      SELECT i.*,r.finished_at AS last_failure_at,m.name,m.kind,m.environment,m.paused,coalesce(w.writes,false) AS writes,p.name AS project,r.step,r.expected,r.actual
       FROM incidents i JOIN monitors m ON m.id=i.monitor_id JOIN projects p ON p.id=m.project_id
-        JOIN check_runs r ON r.id=i.latest_run WHERE i.id=$1`, [incident])
+        JOIN check_runs r ON r.id=i.latest_run LEFT JOIN workflows w ON w.id=m.workflow_id WHERE i.id=$1`, [incident])
     if (!record) throw issue(404, 'Incident not found.')
     if (method === 'GET') {
       const { rows: history } = await tx.query(`SELECT id,finished_at,outcome,attempts,step,expected,actual,planned,
@@ -144,7 +148,10 @@ export async function monitoringRoute(tx, { method, pathname, body, account, add
       return { ...record, history, assignees, tickets }
     }
     if (method === 'POST') {
-      if (body.operation === 'acknowledge') await tx.query('UPDATE incidents SET acknowledged_at=coalesce(acknowledged_at,now()) WHERE id=$1', [incident])
+      if (body.operation === 'recheck') {
+        if(record.recovered_at || record.writes) throw issue(409,'Recovery rechecks require an active incident and a read-only monitor.')
+        await queueCheck(record.monitor_id,record.paused)
+      } else if (body.operation === 'acknowledge') await tx.query('UPDATE incidents SET acknowledged_at=coalesce(acknowledged_at,now()) WHERE id=$1', [incident])
       else if (body.operation === 'assign') {
         const assignee = body.account ? text(body.account,120) : null
         if (assignee && !(await tx.query('SELECT assignment_allowed($1,$2) AS allowed', [record.monitor_id,assignee])).rows[0].allowed) throw issue(404, 'Assignee not found.')
@@ -171,8 +178,7 @@ export async function monitoringRoute(tx, { method, pathname, body, account, add
     }
     if (method === 'POST') {
       if (body.operation === 'run') {
-        if (record.paused) throw issue(409, 'Resume the monitor before running a check.')
-        await tx.query('INSERT INTO check_runs(monitor_id,manual) VALUES($1,true) ON CONFLICT DO NOTHING', [monitor])
+        await queueCheck(monitor,record.paused)
       } else if (body.operation === 'pause') {
         await tx.query('UPDATE monitors SET paused=$2,next_due=CASE WHEN $2 THEN next_due ELSE now() END WHERE id=$1', [monitor,body.paused === true])
       } else if (body.operation === 'settings') {

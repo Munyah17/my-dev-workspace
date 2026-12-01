@@ -70,6 +70,7 @@ test('monitor jobs recover leases, classify incidents, deduplicate alerts and pr
     await assert.rejects(request(owner, '/incident/' + incident, { operation: 'assign', account: 'other' }), { status: 404 })
     await request(owner, '/incident/' + incident, { operation: 'assign', account: 'agency' })
     await request(owner, '/incident/' + incident, { operation: 'acknowledge' })
+    await assert.rejects(request(owner, '/incident/' + incident, { operation: 'recheck' }),{status:409})
     const ticket = async project => (await first("INSERT INTO tickets(project_id,author_id,subject) VALUES($1,'agency','Pilot ticket') RETURNING id", [project])).id
     const otherTicket = await ticket('harbor-site')
     await assert.rejects(request(owner, '/incident/' + incident, { operation: 'link', ticket: otherTicket }), { status: 404 })
@@ -118,6 +119,23 @@ test('monitor jobs recover leases, classify incidents, deduplicate alerts and pr
     await request(owner, '/monitor/' + staff, { operation: 'run' })
     assert.equal((await request(owner, '/monitor/' + staff)).history.filter(run => run.state === 'queued').length, 1)
     assert.equal((await claim('workflow')).monitor.id, staff)
+    const checkAvailability=async()=>{
+      await first("UPDATE monitors SET next_due=clock_timestamp() WHERE id=$1",[availability])
+      return claim('availability')
+    }
+    assert.equal(await finish(await checkAvailability(),'failure'),true)
+    assert.equal(await finish(await checkAvailability(),'failure'),true)
+    const active=(await request(owner,'')).incidents.find(item=>item.monitor_id===availability)
+    const path='/incident/'+active.id
+    await assert.rejects(request(outsider,path,{operation:'recheck'}),{status:404})
+    await request(owner,path,{operation:'recheck'})
+    await request(owner,path,{operation:'recheck'})
+    const recovery=await claim('availability')
+    assert.equal(recovery.monitor.id,availability)
+    assert.equal(await finish(recovery,'pass'),true)
+    assert.equal(await claim('availability'),null)
+    assert.ok((await request(owner,path)).recovered_at)
+    await assert.rejects(request(owner,path,{operation:'recheck'}),{status:409})
   } finally {
     await db.close()
   }

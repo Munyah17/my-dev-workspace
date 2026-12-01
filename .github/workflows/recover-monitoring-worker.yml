@@ -1,0 +1,25 @@
+name: Recover MyDev monitoring worker
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mydev-worker-recovery
+  cancel-in-progress: false
+
+jobs:
+  start-stopped-worker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    environment: mydev-worker-recovery
+    env:
+      FLY_WORKER_MACHINE_ID: ${{ vars.FLY_WORKER_MACHINE_ID }}
+      FLY_WORKER_TOKEN: ${{ secrets.FLY_WORKER_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: node scripts/recover-monitoring-worker.mjs

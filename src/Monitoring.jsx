@@ -234,6 +234,13 @@ export function Incident({ id, api, revision, busy, action }) {
       <label>Client update<textarea name="message" required maxLength="8000" rows="3" /></label>
       <button className="primary" disabled={busy}>Publish to client thread</button>
     </form>}
+    {!incident.recovered_at && <div className="monitor-details">
+      <h3>Verify recovery</h3>
+      <p>Run the original read-only check after a recovery attempt. The incident closes when the monitor confirms recovery.</p>
+      <button disabled={busy || incident.paused || incident.writes} onClick={()=>save('recheck')}>Queue recovery check</button>
+      {incident.paused && <small>Resume the monitor before requesting a check.</small>}
+      {incident.writes && <small>This workflow writes data. Use its configured test procedure to verify recovery.</small>}
+    </div>}
     <details className="monitor-details" open><summary>Check and retry history</summary><History runs={incident.history} /></details>
   </section>
 }

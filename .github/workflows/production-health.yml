@@ -1,0 +1,21 @@
+name: MyDev production health
+
+on:
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  production:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    env:
+      MYDEV_HEALTH_ORIGIN: https://my-dev-workspace.vercel.app
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: node scripts/production-health.mjs

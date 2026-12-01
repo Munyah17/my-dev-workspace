@@ -85,6 +85,12 @@ export async function migrateVpsProfiles(tx) {
   if(!rows[0].installed) await tx.exec(await readFile(new URL('./vps-profiles.sql',import.meta.url),'utf8'))
 }
 
+export async function migratePlatformHealth(tx) {
+  await tx.query('SELECT pg_advisory_xact_lock(231042016)')
+  const {rows}=await tx.query("SELECT to_regprocedure('workspace_private.platform_monitoring_health()') IS NOT NULL AS installed")
+  if(!rows[0].installed) await tx.exec(await readFile(new URL('./platform-health.sql',import.meta.url),'utf8'))
+}
+
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   const url = process.env.SUPABASE_ADMIN_DATABASE_URL
   if (!url) throw new Error('Set SUPABASE_ADMIN_DATABASE_URL for migrations.')
@@ -111,6 +117,7 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
         return migrateBillingEditor(tx)
       }
       await migrateMonitoring(tx)
+      await migratePlatformHealth(tx)
       if (process.argv.includes('--maintenance')) await migrateMaintenance(tx)
     })
     if (process.argv.includes('--stack-deploy')) console.log('Stack deployment schema ready.')

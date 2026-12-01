@@ -47,6 +47,10 @@ test('ticket, replies and files persist across restart and stay within authorize
   let server
   try {
     server = await launch(dataDir)
+    const health=await server.fetch('health','')
+    assert.equal(health.status,200)
+    assert.equal(health.headers.get('cache-control'),'no-store')
+    assert.deepEqual(await health.json(),{status:'degraded',api:'healthy',database:'healthy',monitoring:'unreported'})
     assert.equal((await server.fetch('demo-login','',{account:'agency'},{'sec-fetch-site':'same-site'})).status,403)
     assert.equal((await server.fetch('demo-login','',{account:'agency'},{'content-type':'text/plain'})).status,415)
     assert.equal((await server.fetch('demo-login','',{account:'unknown'})).status,401)
