@@ -50,7 +50,7 @@ VALUES
   ('prj_RxAyAyxnrM5UEQUPEMkBfJjVBCIB','smart-learner-lm-sx','https://smart-learner-lm-sx.vercel.app',NULL,215),
   ('prj_XzPac7SOcHxN45rvE7oYLbyNxwNg','v0-ppi-trucks-clone-1l','https://ppl.co.zw',NULL,220)
 ),
-w AS (SELECT id FROM workspaces ORDER BY id LIMIT 1)
+w AS (SELECT id FROM workspace_private.workspaces ORDER BY id LIMIT 1)
 INSERT INTO workspace_private.projects (id,workspace_id,organization_id,name)
 SELECT t.id,w.id,NULL,t.name FROM targets t CROSS JOIN w
 ON CONFLICT (id) DO NOTHING;
