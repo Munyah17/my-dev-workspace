@@ -166,3 +166,38 @@ test('monitor jobs recover leases, classify incidents, deduplicate alerts and pr
     await db.close()
   }
 })
+
+test('owners register monitoring apps and non-owners cannot', async () => {
+  const db = await openDatabase()
+  try {
+    await initialize(db, true)
+    const first = (sql, values) => scopedTransaction(db, async tx => (await tx.query(sql, values)).rows[0])
+    const request = (account, pathname, body) => scopedTransaction(db, async tx => {
+      await tx.exec('SET LOCAL ROLE workspace_app')
+      await tx.query("SELECT set_config('workspace.actor',$1,true)", [account.id])
+      return monitoringRoute(tx, { method: body ? 'POST' : 'GET', pathname: '/api/monitoring' + pathname, body, account })
+    })
+    const owner = { id: 'agency', agency: true }
+    const outsider = { id: 'other', agency: false }
+    await first("INSERT INTO accounts VALUES('support','support@example.test','Support Agent','s:h')")
+    await first("INSERT INTO memberships VALUES('support','demo',NULL,'support')")
+    const support = { id: 'support', agency: true }
+
+    const { id: app } = await request(owner, '/projects', { name: 'Pilot Shop' })
+    assert.equal(app, 'pilot-shop')
+    const { id: named } = await request(owner, '/projects', { name: 'Second Site', id: 'custom-app' })
+    assert.equal(named, 'custom-app')
+    assert.ok((await request(owner, '/projects')).some(item => item.id === 'pilot-shop'))
+    await assert.rejects(request(owner, '/projects', { name: 'Pilot Shop' }), { status: 409 })
+    await assert.rejects(request(owner, '/projects', { name: 'Bad Id', id: 'Bad ID!!' }), { status: 400 })
+    await assert.rejects(request(outsider, '/projects', { name: 'Hidden App' }), { status: 404 })
+    await assert.rejects(request(support, '/projects', { name: 'Support App' }), { status: 403 })
+
+    const { id: monitor } = await request(owner, '/monitors', {
+      project: app, environment: 'Staging', kind: 'availability', name: 'Homepage', url: 'https://pilot-shop.example.test',
+    })
+    assert.ok(monitor)
+  } finally {
+    await db.close()
+  }
+})

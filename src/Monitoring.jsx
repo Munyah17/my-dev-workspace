@@ -69,6 +69,7 @@ export function Apps({ data, id, api, revision, busy, action }) {
   const [kind, setKind] = useState('availability')
   const [adding, setAdding] = useState(false)
   const [addingWorkflow, setAddingWorkflow] = useState(false)
+  const [addingApp, setAddingApp] = useState(false)
   const projects = useRecord(api, 'monitoring/projects', revision)
   const workflows = useRecord(api, 'monitoring/workflows', revision)
   const detail = useRecord(api, id ? 'monitoring/monitor/' + id : null, revision)
@@ -88,6 +89,15 @@ export function Apps({ data, id, api, revision, busy, action }) {
     }, result => {
       setAdding(false)
       window.location.hash = 'apps/' + result.id
+    })
+  }
+  function createApp(event) {
+    event.preventDefault()
+    const fields = new FormData(event.currentTarget)
+    action(async () => {
+      const created = await api('monitoring/projects', { name: fields.get('name') })
+      setProject(created.id)
+      setAddingApp(false)
     })
   }
   function createWorkflow(event) {
@@ -111,6 +121,13 @@ export function Apps({ data, id, api, revision, busy, action }) {
       <label className="search app-picker">{adding ? 'App' : 'Project'}<select value={project} onChange={event => setProject(event.target.value)}>
           <option value="">Choose an app</option>{projects.value?.map(item => <option value={item.id} key={item.id}>{item.name}</option>)}
         </select></label>
+      {adding && <details className="monitor-details" open={addingApp} onToggle={event => setAddingApp(event.currentTarget.open)}>
+        <summary>Register a new app</summary>
+        <form className="fields" onSubmit={createApp}>
+          <label>App name<input name="name" required maxLength="120" /></label>
+          <button disabled={busy}>Register app</button>
+        </form>
+      </details>}
       {projectDetails.value && <details className="monitor-details">
         <summary>Repository, targets, and revisions</summary>
         {projectDetails.value.connections.length ? projectDetails.value.connections.map(connection => <article className="row" key={connection.id}>

@@ -5,7 +5,7 @@ import { billingRoute } from './billing.js'
 import { createHash, randomBytes, scryptSync } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { openDatabase, scopedTransaction } from './database.js'
-import { migrateAgencyIntegrations, migrateBilling, migrateBillingEditor, migrateGrok, migrateIntegrationCatalog, migrateIntegrationCredentials, migrateMaintenance, migrateMonitoring, migrateOperations, migratePipelineMonitoring, migratePlatformHealth, migrateStackDeploy, migrateVps, migrateVpsProfiles, migrateWorkspaceTools } from './migrate.js'
+import { migrateAgencyIntegrations, migrateBilling, migrateBillingEditor, migrateGrok, migrateIntegrationCatalog, migrateIntegrationCredentials, migrateMaintenance, migrateMonitoring, migrateOperations, migratePipelineMonitoring, migratePlatformHealth, migrateProjectAdmin, migrateStackDeploy, migrateVps, migrateVpsProfiles, migrateWorkspaceTools } from './migrate.js'
 import { monitoringReady, monitoringRoute } from './monitoring.js'
 import { maintenanceRoute } from './maintenance.js'
 
@@ -37,6 +37,7 @@ export async function initialize(db, demo) {
     await migrateMonitoring(tx)
     await migratePipelineMonitoring(tx)
     await migratePlatformHealth(tx)
+    await migrateProjectAdmin(tx)
     await migrateMaintenance(tx)
     await migrateBilling(tx)
     await migrateBillingEditor(tx)

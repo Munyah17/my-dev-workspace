@@ -91,6 +91,12 @@ export async function migratePlatformHealth(tx) {
   if(!rows[0].installed) await tx.exec(await readFile(new URL('./platform-health.sql',import.meta.url),'utf8'))
 }
 
+export async function migrateProjectAdmin(tx) {
+  await tx.query('SELECT pg_advisory_xact_lock(231042018)')
+  const {rows}=await tx.query("SELECT to_regprocedure('workspace_private.actor_workspace()') IS NOT NULL AS installed")
+  if(!rows[0].installed) await tx.exec(await readFile(new URL('./project-admin.sql',import.meta.url),'utf8'))
+}
+
 export async function migratePipelineMonitoring(tx) {
   await tx.query('SELECT pg_advisory_xact_lock(231042017)')
   const {rows}=await tx.query(`SELECT pg_get_functiondef('workspace_private.claim_monitor(text)'::regprocedure)
@@ -126,6 +132,7 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
       await migrateMonitoring(tx)
       await migratePipelineMonitoring(tx)
       await migratePlatformHealth(tx)
+      await migrateProjectAdmin(tx)
       if (process.argv.includes('--maintenance')) await migrateMaintenance(tx)
     })
     if (process.argv.includes('--stack-deploy')) console.log('Stack deployment schema ready.')
