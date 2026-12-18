@@ -156,7 +156,8 @@ export async function createApi({ dataDir, demo = false, supabase } = {}) {
               return worker.status
             })
             return send(200,{status:checks==='healthy'?'healthy':'degraded',api:'healthy',database:'healthy',monitoring:checks})
-          } catch {
+          } catch (error) {
+            console.error('Workspace health check failed:', error.code ?? error.name, error.message ?? '')
             return send(503,{status:'unavailable'})
           }
         }

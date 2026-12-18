@@ -21,7 +21,7 @@ app.use(async (req, res, next) => {
     const service = await (api ??= initialize())
     await service.handle(req, res, next)
   } catch (error) {
-    console.error('Workspace API unavailable:', error.code ?? error.name)
+    console.error('Workspace API unavailable:', error.code ?? error.name, error.message ?? '')
     if (req.path === '/api/health') return res.status(503).set('Cache-Control','no-store').json({status:'unavailable'})
     const code = error.code === 'WORKSPACE_CONFIG_MISSING' ? 'configuration_missing' : 'backend_unavailable'
     res.status(503).set('Cache-Control', 'no-store').json({ error: 'The workspace API is unavailable.', code })
