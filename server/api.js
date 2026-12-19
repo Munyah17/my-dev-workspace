@@ -5,7 +5,7 @@ import { billingRoute } from './billing.js'
 import { createHash, randomBytes, scryptSync } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { openDatabase, scopedTransaction } from './database.js'
-import { migrateAgencyIntegrations, migrateBilling, migrateBillingEditor, migrateGrok, migrateIntegrationCatalog, migrateIntegrationCredentials, migrateMaintenance, migrateMonitoring, migrateOperations, migratePipelineMonitoring, migratePlatformHealth, migrateProjectAdmin, migrateStackDeploy, migrateVps, migrateVpsProfiles, migrateWorkspaceTools } from './migrate.js'
+import { migrateAgencyIntegrations, migrateBilling, migrateBillingEditor, migrateGrok, migrateIntegrationCatalog, migrateIntegrationCredentials, migrateMaintenance, migrateMonitoring, migrateOperations, migratePipelineMonitoring, migratePlatformHealth, migrateProjectAdmin, migrateStackDeploy, migrateVercelBilling, migrateVps, migrateVpsProfiles, migrateWorkspaceTools } from './migrate.js'
 import { monitoringReady, monitoringRoute } from './monitoring.js'
 import { maintenanceRoute } from './maintenance.js'
 
@@ -38,6 +38,7 @@ export async function initialize(db, demo) {
     await migratePipelineMonitoring(tx)
     await migratePlatformHealth(tx)
     await migrateProjectAdmin(tx)
+    await migrateVercelBilling(tx)
     await migrateMaintenance(tx)
     await migrateBilling(tx)
     await migrateBillingEditor(tx)
@@ -224,6 +225,11 @@ export async function createApi({ dataDir, demo = false, supabase } = {}) {
                     e.created_at,(r.event_id IS NOT NULL)
                   FROM monitoring_events e JOIN monitors m ON m.id=e.monitor_id JOIN projects p ON p.id=m.project_id
                   LEFT JOIN monitoring_event_reads r ON r.event_id=e.id
+                  UNION ALL
+                  SELECT e.id,NULL::uuid,NULL::uuid,NULL::uuid,
+                    'Vercel spend · Projected $' || (e.detail->>'projected') || ' by ' || (e.detail->>'periodEnd') || ' — over the $' || (e.detail->>'target') || ' target',
+                    e.created_at,(r.event_id IS NOT NULL)
+                  FROM platform_billing_events e LEFT JOIN platform_billing_event_reads r ON r.event_id=e.id
                 ) activity ORDER BY created_at DESC LIMIT 100`)).rows
             }
             if (path === '/api/notifications') return (await tx.query(
@@ -251,6 +257,7 @@ export async function createApi({ dataDir, demo = false, supabase } = {}) {
           if (method === 'POST' && notice) {
             if (account.agency && await monitoringReady(tx)) {
               await tx.query('INSERT INTO monitoring_event_reads SELECT actor(),id FROM monitoring_events WHERE id=$1 ON CONFLICT DO NOTHING', [notice[1]])
+              await tx.query('INSERT INTO platform_billing_event_reads SELECT actor(),id FROM platform_billing_events WHERE id=$1 ON CONFLICT DO NOTHING', [notice[1]]).catch(() => {})
             }
             await tx.query('INSERT INTO notification_reads SELECT actor(),id FROM messages WHERE id=$1 AND author_id<>actor() ON CONFLICT DO NOTHING', [notice[1]])
             return { saved: true }

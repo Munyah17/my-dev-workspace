@@ -5,6 +5,7 @@ import { openDatabase, scopedTransaction } from '../server/database.js'
 import { browserCheck } from './browser.js'
 import { httpsObservation } from './network.js'
 import { billingLane } from './billing.js'
+import { vercelBillingLane } from './vercel-billing.js'
 import { maintenanceLane } from './maintenance.js'
 
 export async function execute(job) {
@@ -58,7 +59,7 @@ async function lane(kind) {
 }
 
 try {
-  await Promise.all([lane('availability'), lane('workflow'), lane('pipeline'), maintenanceLane(process.env.MAINTENANCE_DATABASE_URL,stop.signal),billingLane(process.env.BILLING_DATABASE_URL,stop.signal),vpsLane(process.env.VPS_DATABASE_URL,stop.signal).catch(error=>console.error('VPS lane stopped:',error.code??error.name))])
+  await Promise.all([lane('availability'), lane('workflow'), lane('pipeline'), maintenanceLane(process.env.MAINTENANCE_DATABASE_URL,stop.signal),billingLane(process.env.BILLING_DATABASE_URL,stop.signal),vpsLane(process.env.VPS_DATABASE_URL,stop.signal).catch(error=>console.error('VPS lane stopped:',error.code??error.name)),vercelBillingLane(process.env.MONITOR_DATABASE_URL,stop.signal)])
 } finally {
   await db.close()
 }

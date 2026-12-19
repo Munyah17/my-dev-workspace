@@ -97,6 +97,12 @@ export async function migrateProjectAdmin(tx) {
   if(!rows[0].installed) await tx.exec(await readFile(new URL('./project-admin.sql',import.meta.url),'utf8'))
 }
 
+export async function migrateVercelBilling(tx) {
+  await tx.query('SELECT pg_advisory_xact_lock(231042019)')
+  const {rows}=await tx.query("SELECT to_regprocedure('workspace_private.platform_billing_summary()') IS NOT NULL AS installed")
+  if(!rows[0].installed) await tx.exec(await readFile(new URL('./vercel-billing.sql',import.meta.url),'utf8'))
+}
+
 export async function migratePipelineMonitoring(tx) {
   await tx.query('SELECT pg_advisory_xact_lock(231042017)')
   const {rows}=await tx.query(`SELECT pg_get_functiondef('workspace_private.claim_monitor(text)'::regprocedure)

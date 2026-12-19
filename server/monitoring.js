@@ -99,6 +99,10 @@ export async function monitoringRoute(tx, { method, pathname, body, account, add
         JOIN check_runs r ON r.id=i.latest_run WHERE i.recovered_at IS NULL ORDER BY i.updated_at DESC`)
     return { monitors, incidents }
   }
+  if (id === 'billing' && !action && method === 'GET') {
+    const { rows: [summary] } = await tx.query('SELECT platform_billing_summary() AS summary')
+    return summary.summary ?? summary
+  }
   if (id === 'projects' && !action) {
     if (method === 'GET') return (await tx.query('SELECT id,name FROM projects WHERE project_allowed(id,true) ORDER BY name')).rows
     if (method === 'POST') {

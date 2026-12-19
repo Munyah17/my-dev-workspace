@@ -71,6 +71,7 @@ export function Apps({ data, id, api, revision, busy, action }) {
   const [addingWorkflow, setAddingWorkflow] = useState(false)
   const [addingApp, setAddingApp] = useState(false)
   const projects = useRecord(api, 'monitoring/projects', revision)
+  const billing = useRecord(api, 'monitoring/billing', revision)
   const workflows = useRecord(api, 'monitoring/workflows', revision)
   const detail = useRecord(api, id ? 'monitoring/monitor/' + id : null, revision)
   const selected = data?.monitors.find(item => item.id === id)
@@ -139,6 +140,14 @@ export function Apps({ data, id, api, revision, busy, action }) {
             <small>{connection.health || 'Connection test pending'}</small>
           </div>
         </article>) : <p className="empty">No connections registered for this project.</p>}
+      </details>}
+      {billing.value && <details className="monitor-details">
+        <summary>Vercel spend — ${billing.value.spent} this period</summary>
+        <div className="row"><div><strong>${billing.value.spent} spent · projected ${billing.value.projected} by {billing.value.periodEnd}</strong>
+          <small>Billing period {billing.value.periodStart} → {billing.value.periodEnd} · day {billing.value.daysElapsed} of {billing.value.daysInPeriod} · target ${billing.value.target}</small>
+          {billing.value.projected > billing.value.target && <small>Projected over target — trim the services below or pause non-essential apps</small>}
+        </div></div>
+        {billing.value.services?.map(service => <div className="row" key={service.service}><strong>{service.service}</strong><small>${Number(service.cost).toFixed(2)}</small></div>)}
       </details>}
       {costs.value?.length>0 && <details className="monitor-details">
         <summary>Recorded project costs</summary>

@@ -201,3 +201,50 @@ test('owners register monitoring apps and non-owners cannot', async () => {
     await db.close()
   }
 })
+
+test('vercel billing samples project period spend and warn once per day', async () => {
+  const db = await openDatabase()
+  try {
+    await initialize(db, true)
+    const as = (role, actor, work) => scopedTransaction(db, async tx => {
+      await tx.exec('SET LOCAL ROLE ' + role)
+      if (actor) await tx.query("SELECT set_config('workspace.actor',$1,true)", [actor])
+      return work(tx)
+    })
+    const request = (account, pathname, body) => as('workspace_app', account.id, tx =>
+      monitoringRoute(tx, { method: body ? 'POST' : 'GET', pathname: '/api/monitoring' + pathname, body, account }))
+    const worker = (sql, values) => as('workspace_monitor_worker', null, async tx => (await tx.query(sql, values)).rows[0])
+    const owner = { id: 'agency', agency: true }
+
+    const today = new Date().toISOString().slice(0, 10)
+    const saved = await worker('SELECT record_billing_samples($1,$2) AS n', [
+      'team_test', JSON.stringify([
+        { day: today, service: 'Serverless Functions', cost: 12 },
+        { day: today, service: 'Fast Data Transfer', cost: 3 },
+      ]),
+    ])
+    assert.equal(saved.n, 2)
+
+    const summary = await request(owner, '/billing')
+    assert.equal(summary.spent, 15)
+    assert.ok(summary.projected > 19, 'projection should exceed the $19 target mid-period')
+    assert.equal(summary.target, 19)
+    assert.ok(summary.services.length === 2)
+    assert.ok(summary.periodStart <= today && summary.periodEnd > today)
+
+    await worker('SELECT platform_billing_check(19)')
+    await worker('SELECT platform_billing_check(19)')
+    const { rows: [events] } = await as('workspace_app', 'agency', tx =>
+      tx.query("SELECT count(*)::integer c FROM platform_billing_events WHERE kind='spend_warning'"))
+    assert.equal(events.c, 1, 'second check inside 24h must not duplicate the warning')
+
+    // idempotent refresh of the same day
+    await worker('SELECT record_billing_samples($1,$2)', [
+      'team_test', JSON.stringify([{ day: today, service: 'Serverless Functions', cost: 12.5 }]),
+    ])
+    const updated = await request(owner, '/billing')
+    assert.equal(updated.spent, 15.5)
+  } finally {
+    await db.close()
+  }
+})
