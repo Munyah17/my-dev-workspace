@@ -1,5 +1,5 @@
-ALTER TABLE billing_documents ADD COLUMN document_details jsonb NOT NULL DEFAULT '{}';
-ALTER TABLE billing_items ADD COLUMN unit_label text NOT NULL DEFAULT '';
+ALTER TABLE billing_documents ADD COLUMN IF NOT EXISTS document_details jsonb NOT NULL DEFAULT '{}';
+ALTER TABLE billing_items ADD COLUMN IF NOT EXISTS unit_label text NOT NULL DEFAULT '';
 GRANT UPDATE(document_details,recipient_address) ON billing_documents TO workspace_app;
 
 CREATE OR REPLACE FUNCTION billing_guard_snapshot() RETURNS trigger LANGUAGE plpgsql AS $$

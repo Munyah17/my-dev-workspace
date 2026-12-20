@@ -9,6 +9,7 @@ $$;
 REVOKE ALL ON FUNCTION workspace_private.workspace_owner(text),workspace_private.actor_workspace() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION workspace_private.workspace_owner(text),workspace_private.actor_workspace() TO workspace_app;
 DROP POLICY IF EXISTS project_create ON workspace_private.projects;
+DROP POLICY IF EXISTS project_create ON workspace_private.projects;
 CREATE POLICY project_create ON workspace_private.projects FOR INSERT WITH CHECK (workspace_private.workspace_owner(workspace_id));
 GRANT INSERT ON workspace_private.projects TO workspace_app;
 ALTER TABLE workspace_private.projects ADD COLUMN IF NOT EXISTS repository text;

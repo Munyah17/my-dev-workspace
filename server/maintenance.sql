@@ -1,12 +1,12 @@
-CREATE ROLE workspace_maintenance_worker NOLOGIN;
+DO $role$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='workspace_maintenance_worker') THEN CREATE ROLE workspace_maintenance_worker NOLOGIN; END IF; END $role$;
 GRANT USAGE ON SCHEMA workspace_private TO workspace_maintenance_worker;
 
-CREATE FUNCTION maintenance_owner(project text) RETURNS boolean
+CREATE OR REPLACE FUNCTION maintenance_owner(project text) RETURNS boolean
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path=workspace_private,pg_temp AS $$
   SELECT EXISTS(SELECT 1 FROM projects p JOIN memberships m ON m.workspace_id=p.workspace_id
     WHERE p.id=project AND m.account_id=actor() AND m.role='owner')
 $$;
-CREATE FUNCTION maintenance_assignees(project text) RETURNS TABLE(id text,name text)
+CREATE OR REPLACE FUNCTION maintenance_assignees(project text) RETURNS TABLE(id text,name text)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path=workspace_private,pg_temp AS $$
   SELECT a.id,a.name FROM projects p JOIN memberships m ON m.workspace_id=p.workspace_id
   JOIN accounts a ON a.id=m.account_id
@@ -15,12 +15,12 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path=workspace_private,pg_temp A
   ) ORDER BY a.name
 $$;
 
-CREATE FUNCTION maintenance_workspaces() RETURNS TABLE(id text,name text)
+CREATE OR REPLACE FUNCTION maintenance_workspaces() RETURNS TABLE(id text,name text)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path=workspace_private,pg_temp AS $$
   SELECT w.id,w.name FROM workspaces w JOIN memberships m ON m.workspace_id=w.id
     WHERE m.account_id=actor() AND m.role IN ('owner','support') ORDER BY w.name
 $$;
-CREATE FUNCTION maintenance_team(workspace text) RETURNS TABLE(id text,name text)
+CREATE OR REPLACE FUNCTION maintenance_team(workspace text) RETURNS TABLE(id text,name text)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path=workspace_private,pg_temp AS $$
   SELECT a.id,a.name FROM memberships m JOIN accounts a ON a.id=m.account_id
     WHERE m.workspace_id=workspace AND m.role IN ('owner','support')
@@ -28,7 +28,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path=workspace_private,pg_temp A
 $$;
 ALTER TABLE projects ADD UNIQUE(workspace_id,id);
 
-CREATE TABLE maintenance_connections (
+CREATE TABLE IF NOT EXISTS maintenance_connections (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   project_id text NOT NULL REFERENCES projects,
   provider text NOT NULL CHECK(provider IN ('github','cpanel','agent')),
@@ -42,26 +42,26 @@ CREATE TABLE maintenance_connections (
   UNIQUE(id,project_id),
   CHECK((provider='cpanel')=(environment IN ('Staging','Production')))
 );
-CREATE UNIQUE INDEX one_maintenance_connection ON maintenance_connections(project_id,provider,environment) WHERE revoked_at IS NULL;
-CREATE TABLE maintenance_capabilities (
+CREATE UNIQUE INDEX IF NOT EXISTS one_maintenance_connection ON maintenance_connections(project_id,provider,environment) WHERE revoked_at IS NULL;
+CREATE TABLE IF NOT EXISTS maintenance_capabilities (
   connection_id uuid REFERENCES maintenance_connections,
   capability text NOT NULL, state text NOT NULL CHECK(state IN ('verified','unavailable','unknown')),
   detail text NOT NULL, checked_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY(connection_id,capability)
 );
 
-CREATE TABLE maintenance_tasks (
+CREATE TABLE IF NOT EXISTS maintenance_tasks (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(), workspace_id text NOT NULL REFERENCES workspaces,
   project_id text, FOREIGN KEY(workspace_id,project_id) REFERENCES projects(workspace_id,id),
   title text NOT NULL, assigned_to text NOT NULL REFERENCES accounts,
   due_at timestamptz, state text NOT NULL DEFAULT 'Open' CHECK(state IN ('Open','In progress','Awaiting review','Done')),
   created_by text NOT NULL REFERENCES accounts, created_at timestamptz NOT NULL DEFAULT now()
 );
-CREATE TABLE maintenance_task_tickets (
+CREATE TABLE IF NOT EXISTS maintenance_task_tickets (
   task_id uuid REFERENCES maintenance_tasks, ticket_id uuid REFERENCES tickets,
   PRIMARY KEY(task_id,ticket_id)
 );
-CREATE TABLE maintenance_runs (
+CREATE TABLE IF NOT EXISTS maintenance_runs (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   task_id uuid NOT NULL REFERENCES maintenance_tasks, ticket_id uuid NOT NULL REFERENCES tickets,
   requested_by text NOT NULL REFERENCES accounts,
@@ -72,7 +72,7 @@ CREATE TABLE maintenance_runs (
   base_sha text, proposed_sha text, pull_request integer, evidence jsonb,
   created_at timestamptz NOT NULL DEFAULT now(), finished_at timestamptz
 );
-CREATE TABLE maintenance_releases (
+CREATE TABLE IF NOT EXISTS maintenance_releases (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   run_id uuid NOT NULL REFERENCES maintenance_runs, target_id uuid NOT NULL REFERENCES maintenance_connections,
   commit_sha text NOT NULL, approved_by text NOT NULL REFERENCES accounts, approved_at timestamptz NOT NULL DEFAULT now(),
@@ -86,20 +86,27 @@ ALTER TABLE maintenance_tasks ENABLE ROW LEVEL SECURITY;
 ALTER TABLE maintenance_task_tickets ENABLE ROW LEVEL SECURITY;
 ALTER TABLE maintenance_runs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE maintenance_releases ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS connections_read ON maintenance_connections;
 CREATE POLICY connections_read ON maintenance_connections FOR SELECT USING(project_allowed(project_id,true));
+DROP POLICY IF EXISTS connections_create ON maintenance_connections;
 CREATE POLICY connections_create ON maintenance_connections FOR INSERT WITH CHECK(maintenance_owner(project_id) AND created_by=actor());
+DROP POLICY IF EXISTS connections_edit ON maintenance_connections;
 CREATE POLICY connections_edit ON maintenance_connections FOR UPDATE USING(maintenance_owner(project_id)) WITH CHECK(maintenance_owner(project_id));
+DROP POLICY IF EXISTS capabilities_read ON maintenance_capabilities;
 CREATE POLICY capabilities_read ON maintenance_capabilities FOR SELECT USING(EXISTS(SELECT 1 FROM maintenance_connections c WHERE c.id=connection_id));
+DROP POLICY IF EXISTS tasks_read ON maintenance_tasks;
 CREATE POLICY tasks_read ON maintenance_tasks FOR SELECT USING(
   (project_id IS NOT NULL AND project_allowed(project_id,true)) OR
   (project_id IS NULL AND EXISTS(SELECT 1 FROM maintenance_workspaces() w WHERE w.id=workspace_id))
 );
+DROP POLICY IF EXISTS tasks_create ON maintenance_tasks;
 CREATE POLICY tasks_create ON maintenance_tasks FOR INSERT WITH CHECK(
   created_by=actor() AND (
     (project_id IS NOT NULL AND EXISTS(SELECT 1 FROM maintenance_assignees(project_id) a WHERE a.id=assigned_to)) OR
     (project_id IS NULL AND EXISTS(SELECT 1 FROM maintenance_team(workspace_id) a WHERE a.id=assigned_to))
   )
 );
+DROP POLICY IF EXISTS tasks_edit ON maintenance_tasks;
 CREATE POLICY tasks_edit ON maintenance_tasks FOR UPDATE USING(
   (project_id IS NOT NULL AND project_allowed(project_id,true)) OR
   (project_id IS NULL AND EXISTS(SELECT 1 FROM maintenance_workspaces() w WHERE w.id=workspace_id))
@@ -107,11 +114,15 @@ CREATE POLICY tasks_edit ON maintenance_tasks FOR UPDATE USING(
   (project_id IS NOT NULL AND EXISTS(SELECT 1 FROM maintenance_assignees(project_id) a WHERE a.id=assigned_to)) OR
   (project_id IS NULL AND EXISTS(SELECT 1 FROM maintenance_team(workspace_id) a WHERE a.id=assigned_to))
 );
+DROP POLICY IF EXISTS links_read ON maintenance_task_tickets;
 CREATE POLICY links_read ON maintenance_task_tickets FOR SELECT USING(EXISTS(SELECT 1 FROM maintenance_tasks t WHERE t.id=task_id));
+DROP POLICY IF EXISTS links_create ON maintenance_task_tickets;
 CREATE POLICY links_create ON maintenance_task_tickets FOR INSERT WITH CHECK(
   EXISTS(SELECT 1 FROM maintenance_tasks task JOIN tickets t ON t.project_id=task.project_id WHERE task.id=task_id AND t.id=ticket_id)
 );
+DROP POLICY IF EXISTS runs_read ON maintenance_runs;
 CREATE POLICY runs_read ON maintenance_runs FOR SELECT USING(EXISTS(SELECT 1 FROM maintenance_tasks t WHERE t.id=task_id));
+DROP POLICY IF EXISTS releases_read ON maintenance_releases;
 CREATE POLICY releases_read ON maintenance_releases FOR SELECT USING(EXISTS(SELECT 1 FROM maintenance_runs r WHERE r.id=run_id));
 GRANT SELECT ON maintenance_connections,maintenance_capabilities,maintenance_tasks,maintenance_task_tickets,maintenance_runs,maintenance_releases TO workspace_app;
 GRANT INSERT ON maintenance_connections,maintenance_tasks,maintenance_task_tickets TO workspace_app;
@@ -120,17 +131,17 @@ GRANT UPDATE(assigned_to,due_at,state) ON maintenance_tasks TO workspace_app;
 REVOKE ALL ON FUNCTION maintenance_owner(text),maintenance_assignees(text),maintenance_workspaces(),maintenance_team(text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION maintenance_owner(text),maintenance_assignees(text),maintenance_workspaces(),maintenance_team(text) TO workspace_app;
 
-ALTER TABLE maintenance_runs ADD COLUMN prompt text NOT NULL DEFAULT '';
-ALTER TABLE maintenance_runs ADD COLUMN staged_sha text;
-ALTER TABLE maintenance_runs ADD COLUMN verified_at timestamptz;
-ALTER TABLE maintenance_releases ADD COLUMN verification text;
-ALTER TABLE maintenance_releases ADD COLUMN previous_sha text;
-CREATE UNIQUE INDEX one_running_release ON maintenance_releases(target_id)
+ALTER TABLE maintenance_runs ADD COLUMN IF NOT EXISTS prompt text NOT NULL DEFAULT '';
+ALTER TABLE maintenance_runs ADD COLUMN IF NOT EXISTS staged_sha text;
+ALTER TABLE maintenance_runs ADD COLUMN IF NOT EXISTS verified_at timestamptz;
+ALTER TABLE maintenance_releases ADD COLUMN IF NOT EXISTS verification text;
+ALTER TABLE maintenance_releases ADD COLUMN IF NOT EXISTS previous_sha text;
+CREATE UNIQUE INDEX IF NOT EXISTS one_running_release ON maintenance_releases(target_id)
   WHERE state IN ('preparing','awaiting_manual','verifying');
-CREATE UNIQUE INDEX one_active_investigation ON maintenance_runs(task_id)
+CREATE UNIQUE INDEX IF NOT EXISTS one_active_investigation ON maintenance_runs(task_id)
   WHERE state IN ('queued','investigating','awaiting_staging','staging_queued','verifying_staging');
 
-CREATE TABLE maintenance_jobs (
+CREATE TABLE IF NOT EXISTS maintenance_jobs (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   kind text NOT NULL CHECK(kind IN ('test','investigate','staging','preflight','production')),
   project_id text NOT NULL REFERENCES projects,
@@ -140,10 +151,10 @@ CREATE TABLE maintenance_jobs (
   created_at timestamptz NOT NULL DEFAULT now(), finished_at timestamptz,
   CHECK(num_nonnulls(connection_id,run_id,release_id)=1)
 );
-CREATE UNIQUE INDEX one_maintenance_job ON maintenance_jobs(kind,coalesce(connection_id,run_id,release_id))
+CREATE UNIQUE INDEX IF NOT EXISTS one_maintenance_job ON maintenance_jobs(kind,coalesce(connection_id,run_id,release_id))
   WHERE state IN ('queued','running');
 
-CREATE FUNCTION maintenance_queue(kind_in text,project_in text,target uuid) RETURNS uuid
+CREATE OR REPLACE FUNCTION maintenance_queue(kind_in text,project_in text,target uuid) RETURNS uuid
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=workspace_private,pg_temp AS $$
 DECLARE queued uuid;
 BEGIN
@@ -171,7 +182,7 @@ BEGIN
   RETURN queued;
 END $$;
 
-CREATE FUNCTION maintenance_claim() RETURNS jsonb
+CREATE OR REPLACE FUNCTION maintenance_claim() RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=workspace_private,pg_temp AS $$
 DECLARE job maintenance_jobs%ROWTYPE; payload jsonb;
 BEGIN
@@ -201,7 +212,7 @@ BEGIN
   RETURN payload;
 END $$;
 
-CREATE FUNCTION maintenance_finish(job_id uuid,token uuid,result jsonb) RETURNS boolean
+CREATE OR REPLACE FUNCTION maintenance_finish(job_id uuid,token uuid,result jsonb) RETURNS boolean
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=workspace_private,pg_temp AS $$
 DECLARE job maintenance_jobs%ROWTYPE; checks jsonb; item jsonb;
 BEGIN
@@ -237,6 +248,7 @@ BEGIN
   RETURN true;
 END $$;
 
+DROP POLICY IF EXISTS runs_create ON maintenance_runs;
 CREATE POLICY runs_create ON maintenance_runs FOR INSERT WITH CHECK(
   requested_by=actor() AND state='queued' AND EXISTS(
     SELECT 1 FROM maintenance_tasks mt JOIN maintenance_task_tickets link ON link.task_id=mt.id
@@ -248,9 +260,11 @@ CREATE POLICY runs_create ON maintenance_runs FOR INSERT WITH CHECK(
        AND (mt.assigned_to=actor() OR maintenance_owner(mt.project_id))
   )
 );
+DROP POLICY IF EXISTS runs_stage ON maintenance_runs;
 CREATE POLICY runs_stage ON maintenance_runs FOR UPDATE USING(
   state IN ('awaiting_staging','ready') AND EXISTS(SELECT 1 FROM maintenance_tasks mt WHERE mt.id=task_id)
 ) WITH CHECK(state='staging_queued' AND EXISTS(SELECT 1 FROM maintenance_tasks mt WHERE mt.id=task_id));
+DROP POLICY IF EXISTS release_create ON maintenance_releases;
 CREATE POLICY release_create ON maintenance_releases FOR INSERT WITH CHECK(
   approved_by=actor() AND state='approved' AND EXISTS(
     SELECT 1 FROM maintenance_runs r JOIN maintenance_tasks task ON task.id=r.task_id
@@ -260,6 +274,7 @@ CREATE POLICY release_create ON maintenance_releases FOR INSERT WITH CHECK(
       AND maintenance_owner(task.project_id)
   )
 );
+DROP POLICY IF EXISTS release_edit ON maintenance_releases;
 CREATE POLICY release_edit ON maintenance_releases FOR UPDATE USING(
   EXISTS(SELECT 1 FROM maintenance_connections c WHERE c.id=target_id AND c.revoked_at IS NULL AND maintenance_owner(c.project_id))
 ) WITH CHECK(state IN ('preparing','verifying'));
@@ -268,6 +283,7 @@ GRANT UPDATE(state) ON maintenance_runs TO workspace_app;
 GRANT INSERT(run_id,target_id,commit_sha,approved_by,previous_sha) ON maintenance_releases TO workspace_app;
 GRANT UPDATE(state) ON maintenance_releases TO workspace_app;
 
+DROP POLICY IF EXISTS jobs_read ON maintenance_jobs;
 CREATE POLICY jobs_read ON maintenance_jobs FOR SELECT USING(project_allowed(project_id,true));
 ALTER TABLE maintenance_jobs ENABLE ROW LEVEL SECURITY;
 GRANT SELECT(id,kind,connection_id,run_id,release_id,state,attempts,created_at,finished_at) ON maintenance_jobs TO workspace_app;
@@ -275,24 +291,27 @@ REVOKE ALL ON FUNCTION maintenance_queue(text,text,uuid),maintenance_claim(),mai
 GRANT EXECUTE ON FUNCTION maintenance_queue(text,text,uuid) TO workspace_app;
 GRANT EXECUTE ON FUNCTION maintenance_claim(),maintenance_finish(uuid,uuid,jsonb) TO workspace_maintenance_worker;
 
-CREATE TABLE maintenance_release_checks (
+CREATE TABLE IF NOT EXISTS maintenance_release_checks (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(), release_id uuid NOT NULL REFERENCES maintenance_releases,
   job_id uuid NOT NULL UNIQUE REFERENCES maintenance_jobs, state text NOT NULL, observed_sha text,
   evidence jsonb NOT NULL, created_at timestamptz NOT NULL DEFAULT now()
 );
 ALTER TABLE maintenance_release_checks ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS release_history ON maintenance_release_checks;
 CREATE POLICY release_history ON maintenance_release_checks FOR SELECT USING(
   EXISTS(SELECT 1 FROM maintenance_releases r WHERE r.id=release_id)
 );
 GRANT SELECT ON maintenance_release_checks TO workspace_app;
-CREATE TABLE maintenance_task_incidents (
+CREATE TABLE IF NOT EXISTS maintenance_task_incidents (
   task_id uuid REFERENCES maintenance_tasks, incident_id uuid REFERENCES incidents,
   PRIMARY KEY(task_id,incident_id)
 );
 ALTER TABLE maintenance_task_incidents ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS task_incidents_read ON maintenance_task_incidents;
 CREATE POLICY task_incidents_read ON maintenance_task_incidents FOR SELECT USING(
   EXISTS(SELECT 1 FROM maintenance_tasks t WHERE t.id=task_id)
 );
+DROP POLICY IF EXISTS task_incidents_link ON maintenance_task_incidents;
 CREATE POLICY task_incidents_link ON maintenance_task_incidents FOR INSERT WITH CHECK(
   EXISTS(SELECT 1 FROM maintenance_tasks t JOIN monitors m ON m.project_id=t.project_id JOIN incidents i ON i.monitor_id=m.id
       WHERE t.id=task_id AND i.id=incident_id)

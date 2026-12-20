@@ -1,115 +1,78 @@
+import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { pathToFileURL } from 'node:url'
 import { openDatabase, scopedTransaction } from './database.js'
 
-export async function migrateMonitoring(tx) {
-  await tx.query('SELECT pg_advisory_xact_lock(231042002)')
-  const { rows } = await tx.query("SELECT to_regclass('workspace_private.monitors') AS installed")
-  if (!rows[0].installed) await tx.exec(await readFile(new URL('./monitoring.sql', import.meta.url), 'utf8'))
+// Applies a .sql file whenever its contents change. Each file must be fully
+// idempotent: re-running an unchanged schema is a no-op, but an edited file
+// re-executes in full so new objects/columns actually land. This replaces the
+// old to_regclass sentinels, which silently skipped whole files forever.
+// When a file changes, every migration after it in `migrations` is force
+// re-applied — later files legitimately rewrite objects from earlier ones
+// (e.g. CHECK constraint widening), and an isolated re-apply would regress them.
+const migrations = [
+  ['./monitoring.sql', 231042002],
+  ['./pipeline-monitoring.sql', 231042017],
+  ['./platform-health.sql', 231042016],
+  ['./project-admin.sql', 231042018],
+  ['./vercel-billing.sql', 231042019],
+  ['./maintenance.sql', 231042003],
+  ['./billing.sql', 231042004],
+  ['./billing-editor.sql', 231042009],
+  ['./operations.sql', 231042005],
+  ['./workspace-tools.sql', 231042006],
+  ['./integration-catalog.sql', 231042007],
+  ['./integration-credentials.sql', 231042008],
+  ['./agency-integrations.sql', 231042010],
+  ['./vps.sql', 231042011],
+  ['./vps-profiles.sql', 231042015],
+  ['./stack-deploy.sql', 231042012],
+  ['./grok.sql', 231042013],
+]
+
+async function applyFile(tx, file) {
+  const source = await readFile(new URL(file, import.meta.url), 'utf8')
+  await tx.exec(source)
+  await tx.query(`INSERT INTO workspace_private.schema_migrations(name,sha) VALUES($1,$2)
+    ON CONFLICT(name) DO UPDATE SET sha=excluded.sha,applied_at=now()`,
+    [file, createHash('sha256').update(source).digest('hex')])
 }
 
-export async function migrateMaintenance(tx) {
-  await tx.query('SELECT pg_advisory_xact_lock(231042003)')
-  const { rows } = await tx.query("SELECT to_regclass('workspace_private.maintenance_connections') AS installed")
-  if (!rows[0].installed) await tx.exec(await readFile(new URL('./maintenance.sql', import.meta.url), 'utf8'))
+async function migrateFile(tx, file, lock) {
+  await tx.query('SELECT pg_advisory_xact_lock($1)', [lock])
+  await tx.exec(`CREATE TABLE IF NOT EXISTS workspace_private.schema_migrations(
+    name text PRIMARY KEY, sha text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now())`)
+  const source = await readFile(new URL(file, import.meta.url), 'utf8')
+  const sha = createHash('sha256').update(source).digest('hex')
+  const { rows } = await tx.query('SELECT sha FROM workspace_private.schema_migrations WHERE name=$1', [file])
+  if (rows[0]?.sha === sha) return
+  await tx.exec(source)
+  await tx.query(`INSERT INTO workspace_private.schema_migrations(name,sha) VALUES($1,$2)
+    ON CONFLICT(name) DO UPDATE SET sha=excluded.sha,applied_at=now()`, [file, sha])
+  const idx = migrations.findIndex(m => m[0] === file)
+  for (const [f, l] of migrations.slice(idx + 1)) {
+    await tx.query('SELECT pg_advisory_xact_lock($1)', [l])
+    await applyFile(tx, f)
+  }
 }
 
-export async function migrateBilling(tx) {
-  await tx.query('SELECT pg_advisory_xact_lock(231042004)')
-  const { rows } = await tx.query("SELECT to_regclass('workspace_private.billing_documents') AS installed")
-  if (!rows[0].installed) await tx.exec(await readFile(new URL('./billing.sql', import.meta.url), 'utf8'))
-}
-
-export async function migrateOperations(tx) {
-  await tx.query('SELECT pg_advisory_xact_lock(231042005)')
-  const { rows } = await tx.query("SELECT to_regclass('workspace_private.ops_orders') AS installed")
-  if (!rows[0].installed) await tx.exec(await readFile(new URL('./operations.sql', import.meta.url), 'utf8'))
-}
-
-export async function migrateWorkspaceTools(tx) {
-  await tx.query('SELECT pg_advisory_xact_lock(231042006)')
-  const { rows } = await tx.query("SELECT to_regclass('workspace_private.erp_service_types') IS NOT NULL AS installed")
-  if (!rows[0].installed) await tx.exec(await readFile(new URL('./workspace-tools.sql', import.meta.url), 'utf8'))
-}
-
-export async function migrateIntegrationCatalog(tx) {
-  await tx.query('SELECT pg_advisory_xact_lock(231042007)')
-  const { rows } = await tx.query(`SELECT EXISTS(SELECT 1 FROM information_schema.columns
-    WHERE table_schema='workspace_private' AND table_name='developer_connections' AND column_name='verified_details') AS installed`)
-  if (!rows[0].installed) await tx.exec(await readFile(new URL('./integration-catalog.sql', import.meta.url), 'utf8'))
-}
-
-export async function migrateIntegrationCredentials(tx) {
-  await tx.query('SELECT pg_advisory_xact_lock(231042008)')
-  const { rows } = await tx.query("SELECT to_regclass('workspace_private.developer_connection_secrets') IS NOT NULL AS installed")
-  if (!rows[0].installed) await tx.exec(await readFile(new URL('./integration-credentials.sql', import.meta.url), 'utf8'))
-}
-
-export async function migrateBillingEditor(tx) {
-  await tx.query('SELECT pg_advisory_xact_lock(231042009)')
-  const { rows } = await tx.query(`SELECT EXISTS(SELECT 1 FROM information_schema.columns
-    WHERE table_schema='workspace_private' AND table_name='billing_documents' AND column_name='document_details') AS installed`)
-  if (!rows[0].installed) await tx.exec(await readFile(new URL('./billing-editor.sql', import.meta.url), 'utf8'))
-}
-
-export async function migrateAgencyIntegrations(tx) {
-  await tx.query('SELECT pg_advisory_xact_lock(231042010)')
-  const { rows } = await tx.query("SELECT to_regclass('workspace_private.paynow_collections') IS NOT NULL AS installed")
-  if (!rows[0].installed) await tx.exec(await readFile(new URL('./agency-integrations.sql', import.meta.url), 'utf8'))
-}
-
-export async function migrateVps(tx) {
-  await tx.query('SELECT pg_advisory_xact_lock(231042011)')
-  const {rows}=await tx.query("SELECT to_regclass('workspace_private.vps_wallets') IS NOT NULL AS installed")
-  if(!rows[0].installed) await tx.exec(await readFile(new URL('./vps.sql',import.meta.url),'utf8'))
-}
-
-export async function migrateStackDeploy(tx) {
-  await tx.query('SELECT pg_advisory_xact_lock(231042012)')
-  const {rows}=await tx.query("SELECT to_regclass('workspace_private.stack_dispatches') IS NOT NULL AS installed")
-  if(!rows[0].installed) await tx.exec(await readFile(new URL('./stack-deploy.sql',import.meta.url),'utf8'))
-}
-
-export async function migrateGrok(tx) {
-  await tx.query('SELECT pg_advisory_xact_lock(231042013)')
-  const {rows}=await tx.query(`SELECT EXISTS(SELECT 1 FROM pg_constraint c JOIN pg_class t ON t.oid=c.conrelid
-    JOIN pg_namespace n ON n.oid=t.relnamespace WHERE n.nspname='workspace_private'
-    AND t.relname='developer_connections' AND c.conname='developer_connections_provider_check'
-    AND pg_get_constraintdef(c.oid) LIKE '%Grok%') AS installed`)
-  if(!rows[0].installed) await tx.exec(await readFile(new URL('./grok.sql',import.meta.url),'utf8'))
-}
-
-export async function migrateVpsProfiles(tx) {
-  await tx.query('SELECT pg_advisory_xact_lock(231042015)')
-  const {rows}=await tx.query("SELECT to_regprocedure('workspace_private.vps_reserve_profile(text,uuid,text,text,integer,integer,text)') IS NOT NULL AS installed")
-  if(!rows[0].installed) await tx.exec(await readFile(new URL('./vps-profiles.sql',import.meta.url),'utf8'))
-}
-
-export async function migratePlatformHealth(tx) {
-  await tx.query('SELECT pg_advisory_xact_lock(231042016)')
-  const {rows}=await tx.query("SELECT to_regprocedure('workspace_private.platform_monitoring_health()') IS NOT NULL AS installed")
-  if(!rows[0].installed) await tx.exec(await readFile(new URL('./platform-health.sql',import.meta.url),'utf8'))
-}
-
-export async function migrateProjectAdmin(tx) {
-  await tx.query('SELECT pg_advisory_xact_lock(231042018)')
-  const {rows}=await tx.query(`SELECT EXISTS(SELECT 1 FROM information_schema.columns
-    WHERE table_schema='workspace_private' AND table_name='projects' AND column_name='repository') AS installed`)
-  if(!rows[0].installed) await tx.exec(await readFile(new URL('./project-admin.sql',import.meta.url),'utf8'))
-}
-
-export async function migrateVercelBilling(tx) {
-  await tx.query('SELECT pg_advisory_xact_lock(231042019)')
-  const {rows}=await tx.query("SELECT to_regprocedure('workspace_private.platform_billing_summary()') IS NOT NULL AS installed")
-  if(!rows[0].installed) await tx.exec(await readFile(new URL('./vercel-billing.sql',import.meta.url),'utf8'))
-}
-
-export async function migratePipelineMonitoring(tx) {
-  await tx.query('SELECT pg_advisory_xact_lock(231042017)')
-  const {rows}=await tx.query(`SELECT pg_get_functiondef('workspace_private.claim_monitor(text)'::regprocedure)
-    LIKE '%Pipeline scheduling is separate%' AS installed`)
-  if(!rows[0].installed) await tx.exec(await readFile(new URL('./pipeline-monitoring.sql',import.meta.url),'utf8'))
-}
+export const migrateMonitoring = tx => migrateFile(tx, './monitoring.sql', 231042002)
+export const migrateMaintenance = tx => migrateFile(tx, './maintenance.sql', 231042003)
+export const migrateBilling = tx => migrateFile(tx, './billing.sql', 231042004)
+export const migrateOperations = tx => migrateFile(tx, './operations.sql', 231042005)
+export const migrateWorkspaceTools = tx => migrateFile(tx, './workspace-tools.sql', 231042006)
+export const migrateIntegrationCatalog = tx => migrateFile(tx, './integration-catalog.sql', 231042007)
+export const migrateIntegrationCredentials = tx => migrateFile(tx, './integration-credentials.sql', 231042008)
+export const migrateBillingEditor = tx => migrateFile(tx, './billing-editor.sql', 231042009)
+export const migrateAgencyIntegrations = tx => migrateFile(tx, './agency-integrations.sql', 231042010)
+export const migrateVps = tx => migrateFile(tx, './vps.sql', 231042011)
+export const migrateStackDeploy = tx => migrateFile(tx, './stack-deploy.sql', 231042012)
+export const migrateGrok = tx => migrateFile(tx, './grok.sql', 231042013)
+export const migrateVpsProfiles = tx => migrateFile(tx, './vps-profiles.sql', 231042015)
+export const migratePlatformHealth = tx => migrateFile(tx, './platform-health.sql', 231042016)
+export const migratePipelineMonitoring = tx => migrateFile(tx, './pipeline-monitoring.sql', 231042017)
+export const migrateProjectAdmin = tx => migrateFile(tx, './project-admin.sql', 231042018)
+export const migrateVercelBilling = tx => migrateFile(tx, './vercel-billing.sql', 231042019)
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   const url = process.env.SUPABASE_ADMIN_DATABASE_URL

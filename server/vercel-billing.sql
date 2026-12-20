@@ -74,11 +74,14 @@ ALTER TABLE workspace_private.platform_billing_samples ENABLE ROW LEVEL SECURITY
 ALTER TABLE workspace_private.platform_billing_events ENABLE ROW LEVEL SECURITY;
 ALTER TABLE workspace_private.platform_billing_event_reads ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS billing_samples_read ON workspace_private.platform_billing_samples;
+DROP POLICY IF EXISTS billing_samples_read ON workspace_private.platform_billing_samples;
 CREATE POLICY billing_samples_read ON workspace_private.platform_billing_samples FOR SELECT TO workspace_app
   USING (workspace_private.actor_workspace() IS NOT NULL);
 DROP POLICY IF EXISTS billing_events_read ON workspace_private.platform_billing_events;
+DROP POLICY IF EXISTS billing_events_read ON workspace_private.platform_billing_events;
 CREATE POLICY billing_events_read ON workspace_private.platform_billing_events FOR SELECT TO workspace_app
   USING (workspace_private.actor_workspace() IS NOT NULL);
+DROP POLICY IF EXISTS billing_reads ON workspace_private.platform_billing_event_reads;
 DROP POLICY IF EXISTS billing_reads ON workspace_private.platform_billing_event_reads;
 CREATE POLICY billing_reads ON workspace_private.platform_billing_event_reads FOR ALL TO workspace_app
   USING (account_id=workspace_private.actor()) WITH CHECK (account_id=workspace_private.actor());

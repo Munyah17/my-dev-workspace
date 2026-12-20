@@ -1,8 +1,8 @@
-ALTER TABLE vps_rentals ADD COLUMN profile text NOT NULL DEFAULT 'nginx'
+ALTER TABLE vps_rentals ADD COLUMN IF NOT EXISTS profile text NOT NULL DEFAULT 'nginx'
   CHECK(profile IN ('node','laravel','nginx','php','debian','ubuntu'));
 
 -- Reuse the existing prepaid reservation and rounding rules.
-CREATE FUNCTION vps_reserve_profile(w text, rid uuid, title text, public_key text, duration integer, rate integer, template text)
+CREATE OR REPLACE FUNCTION vps_reserve_profile(w text, rid uuid, title text, public_key text, duration integer, rate integer, template text)
 RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path=workspace_private,pg_temp AS $$
 DECLARE previous_profile text;
 BEGIN

@@ -1,15 +1,15 @@
-CREATE ROLE workspace_monitor_worker NOLOGIN;
+DO $role$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='workspace_monitor_worker') THEN CREATE ROLE workspace_monitor_worker NOLOGIN; END IF; END $role$;
 GRANT USAGE ON SCHEMA workspace_private TO workspace_monitor_worker;
-CREATE TABLE monitor_environments (
+CREATE TABLE IF NOT EXISTS monitor_environments (
   project_id text REFERENCES projects, name text CHECK(name IN ('Production','Staging')),
   PRIMARY KEY(project_id,name)
 );
-CREATE TABLE workflows (
+CREATE TABLE IF NOT EXISTS workflows (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(), project_id text NOT NULL REFERENCES projects,
   name text NOT NULL, steps jsonb NOT NULL, cleanup jsonb NOT NULL DEFAULT '[]', secret_name text, writes boolean NOT NULL DEFAULT false,
   UNIQUE(id,project_id)
 );
-CREATE TABLE monitors (
+CREATE TABLE IF NOT EXISTS monitors (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(), project_id text NOT NULL REFERENCES projects,
   environment text NOT NULL, kind text NOT NULL CHECK(kind IN ('availability','workflow')),
   name text NOT NULL, url text NOT NULL, expected_status integer NOT NULL CHECK(expected_status BETWEEN 200 AND 599),
@@ -25,12 +25,12 @@ CREATE TABLE monitors (
   FOREIGN KEY(workflow_id,project_id) REFERENCES workflows(id,project_id),
   CHECK ((kind='workflow')=(workflow_id IS NOT NULL))
 );
-CREATE TABLE maintenance_windows (
+CREATE TABLE IF NOT EXISTS maintenance_windows (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(), monitor_id uuid NOT NULL REFERENCES monitors,
   starts_at timestamptz NOT NULL, ends_at timestamptz NOT NULL, suppress boolean NOT NULL DEFAULT true,
   CHECK(ends_at>starts_at)
 );
-CREATE TABLE check_runs (
+CREATE TABLE IF NOT EXISTS check_runs (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(), monitor_id uuid NOT NULL REFERENCES monitors,
   scheduled_for timestamptz NOT NULL DEFAULT now(), manual boolean NOT NULL DEFAULT false,
   state text NOT NULL DEFAULT 'queued' CHECK(state IN ('queued','running','complete','inconclusive')),
@@ -38,15 +38,15 @@ CREATE TABLE check_runs (
   finished_at timestamptz, outcome text, step text, expected text, actual text, duration_ms integer,
   planned boolean NOT NULL DEFAULT false
 );
-CREATE UNIQUE INDEX one_pending_check ON check_runs(monitor_id) WHERE state IN ('queued','running');
-CREATE INDEX check_history ON check_runs(monitor_id,finished_at DESC);
-CREATE TABLE check_attempts (
+CREATE UNIQUE INDEX IF NOT EXISTS one_pending_check ON check_runs(monitor_id) WHERE state IN ('queued','running');
+CREATE INDEX IF NOT EXISTS check_history ON check_runs(monitor_id,finished_at DESC);
+CREATE TABLE IF NOT EXISTS check_attempts (
   run_id uuid REFERENCES check_runs, number integer NOT NULL,
   started_at timestamptz NOT NULL DEFAULT clock_timestamp(), finished_at timestamptz,
   state text NOT NULL DEFAULT 'running' CHECK(state IN ('running','abandoned','complete','inconclusive')),
   PRIMARY KEY(run_id,number)
 );
-CREATE TABLE incidents (
+CREATE TABLE IF NOT EXISTS incidents (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(), monitor_id uuid NOT NULL REFERENCES monitors,
   first_run uuid NOT NULL REFERENCES check_runs, latest_run uuid NOT NULL REFERENCES check_runs,
   opened_at timestamptz NOT NULL DEFAULT now(), first_failure_at timestamptz NOT NULL,
@@ -54,26 +54,26 @@ CREATE TABLE incidents (
   failure_count integer NOT NULL, acknowledged_at timestamptz, assigned_to text REFERENCES accounts,
   ticket_id uuid REFERENCES tickets, notified boolean NOT NULL DEFAULT false
 );
-CREATE UNIQUE INDEX one_open_incident ON incidents(monitor_id) WHERE recovered_at IS NULL;
-CREATE TABLE monitoring_events (
+CREATE UNIQUE INDEX IF NOT EXISTS one_open_incident ON incidents(monitor_id) WHERE recovered_at IS NULL;
+CREATE TABLE IF NOT EXISTS monitoring_events (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(), monitor_id uuid NOT NULL REFERENCES monitors,
   incident_id uuid REFERENCES incidents, run_id uuid NOT NULL REFERENCES check_runs,
   kind text NOT NULL CHECK(kind IN ('incident','recovery','monitor_error')),
   created_at timestamptz NOT NULL DEFAULT now(), UNIQUE(run_id,kind)
 );
-CREATE TABLE monitoring_event_reads (
+CREATE TABLE IF NOT EXISTS monitoring_event_reads (
   account_id text REFERENCES accounts, event_id uuid REFERENCES monitoring_events,
   PRIMARY KEY(account_id,event_id)
 );
-CREATE TABLE worker_status (
+CREATE TABLE IF NOT EXISTS worker_status (
   kind text PRIMARY KEY CHECK(kind IN ('availability','workflow')), observed_at timestamptz NOT NULL
 );
 
-CREATE FUNCTION monitor_allowed(monitor uuid) RETURNS boolean
+CREATE OR REPLACE FUNCTION monitor_allowed(monitor uuid) RETURNS boolean
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path=workspace_private,pg_temp AS $$
   SELECT EXISTS(SELECT 1 FROM monitors WHERE id=monitor AND project_allowed(project_id,true))
 $$;
-CREATE FUNCTION assignment_allowed(monitor uuid, account text) RETURNS boolean
+CREATE OR REPLACE FUNCTION assignment_allowed(monitor uuid, account text) RETURNS boolean
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path=workspace_private,pg_temp AS $$
   SELECT EXISTS(
     SELECT 1 FROM monitors m JOIN projects p ON p.id=m.project_id
@@ -85,12 +85,12 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path=workspace_private,pg_temp A
     )
   )
 $$;
-CREATE FUNCTION monitor_heartbeat(check_kind text) RETURNS void
+CREATE OR REPLACE FUNCTION monitor_heartbeat(check_kind text) RETURNS void
 LANGUAGE sql SECURITY DEFINER SET search_path=workspace_private,pg_temp AS $$
   INSERT INTO worker_status VALUES(check_kind,clock_timestamp())
   ON CONFLICT(kind) DO UPDATE SET observed_at=excluded.observed_at
 $$;
-CREATE FUNCTION claim_monitor(check_kind text) RETURNS jsonb
+CREATE OR REPLACE FUNCTION claim_monitor(check_kind text) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=workspace_private,pg_temp AS $$
 DECLARE job uuid; result jsonb;
 BEGIN
@@ -112,7 +112,7 @@ BEGIN
   RETURN result;
 END $$;
 
-CREATE FUNCTION finish_monitor(job uuid, token uuid, result jsonb) RETURNS boolean
+CREATE OR REPLACE FUNCTION finish_monitor(job uuid, token uuid, result jsonb) RETURNS boolean
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=workspace_private,pg_temp AS $$
 DECLARE r check_runs%ROWTYPE; m monitors%ROWTYPE; incident incidents%ROWTYPE;
   result_outcome text := result->>'outcome'; finished timestamptz := clock_timestamp();
@@ -176,24 +176,36 @@ ALTER TABLE monitors ENABLE ROW LEVEL SECURITY;
 ALTER TABLE check_runs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE check_attempts ENABLE ROW LEVEL SECURITY;
 ALTER TABLE worker_status ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS agencies_read ON check_attempts;
 CREATE POLICY agencies_read ON check_attempts FOR SELECT USING(EXISTS(SELECT 1 FROM check_runs r WHERE r.id=run_id));
+DROP POLICY IF EXISTS agencies_read ON worker_status;
 CREATE POLICY agencies_read ON worker_status FOR SELECT USING(EXISTS(SELECT 1 FROM monitors m WHERE m.kind=worker_status.kind));
 ALTER TABLE maintenance_windows ENABLE ROW LEVEL SECURITY;
 ALTER TABLE incidents ENABLE ROW LEVEL SECURITY;
 ALTER TABLE monitoring_events ENABLE ROW LEVEL SECURITY;
 ALTER TABLE monitoring_event_reads ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS agencies ON monitor_environments;
 CREATE POLICY agencies ON monitor_environments FOR ALL USING(project_allowed(project_id,true)) WITH CHECK(project_allowed(project_id,true));
+DROP POLICY IF EXISTS agencies ON workflows;
 CREATE POLICY agencies ON workflows FOR ALL USING(project_allowed(project_id,true)) WITH CHECK(project_allowed(project_id,true));
+DROP POLICY IF EXISTS agencies ON monitors;
 CREATE POLICY agencies ON monitors FOR ALL USING(project_allowed(project_id,true)) WITH CHECK(project_allowed(project_id,true));
+DROP POLICY IF EXISTS agencies_read ON check_runs;
 CREATE POLICY agencies_read ON check_runs FOR SELECT USING(monitor_allowed(monitor_id));
+DROP POLICY IF EXISTS agencies_queue ON check_runs;
 CREATE POLICY agencies_queue ON check_runs FOR INSERT WITH CHECK(monitor_allowed(monitor_id) AND manual AND state='queued');
+DROP POLICY IF EXISTS agencies ON maintenance_windows;
 CREATE POLICY agencies ON maintenance_windows FOR ALL USING(monitor_allowed(monitor_id)) WITH CHECK(monitor_allowed(monitor_id));
+DROP POLICY IF EXISTS agencies ON incidents;
 CREATE POLICY agencies ON incidents FOR SELECT USING(monitor_allowed(monitor_id));
+DROP POLICY IF EXISTS agencies_edit ON incidents;
 CREATE POLICY agencies_edit ON incidents FOR UPDATE USING(monitor_allowed(monitor_id)) WITH CHECK(
   monitor_allowed(monitor_id) AND (assigned_to IS NULL OR assignment_allowed(monitor_id,assigned_to))
   AND (ticket_id IS NULL OR EXISTS(SELECT 1 FROM tickets t JOIN monitors m ON m.project_id=t.project_id WHERE t.id=ticket_id AND m.id=monitor_id))
 );
+DROP POLICY IF EXISTS agencies ON monitoring_events;
 CREATE POLICY agencies ON monitoring_events FOR SELECT USING(monitor_allowed(monitor_id));
+DROP POLICY IF EXISTS personal ON monitoring_event_reads;
 CREATE POLICY personal ON monitoring_event_reads FOR ALL USING(account_id=actor()) WITH CHECK(
  account_id=actor() AND EXISTS(SELECT 1 FROM monitoring_events e WHERE e.id=event_id)
 );
@@ -206,7 +218,7 @@ REVOKE ALL ON FUNCTION monitor_allowed(uuid),assignment_allowed(uuid,text),monit
 GRANT EXECUTE ON FUNCTION monitor_allowed(uuid),assignment_allowed(uuid,text) TO workspace_app;
 GRANT EXECUTE ON FUNCTION monitor_heartbeat(text),claim_monitor(text),finish_monitor(uuid,uuid,jsonb) TO workspace_monitor_worker;
 
-CREATE FUNCTION monitor_assignees(monitor uuid) RETURNS TABLE(id text,name text)
+CREATE OR REPLACE FUNCTION monitor_assignees(monitor uuid) RETURNS TABLE(id text,name text)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path=workspace_private,pg_temp AS $$
  SELECT a.id,a.name FROM accounts a WHERE assignment_allowed(monitor,a.id) ORDER BY a.name
 $$;

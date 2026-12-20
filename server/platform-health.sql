@@ -1,4 +1,4 @@
-CREATE FUNCTION platform_monitoring_health() RETURNS text
+CREATE OR REPLACE FUNCTION platform_monitoring_health() RETURNS text
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path=workspace_private,pg_temp AS $$
   SELECT CASE
     WHEN count(*) FILTER (WHERE observed_at > now()-interval '2 minutes')=2 THEN 'healthy'

@@ -1,8 +1,8 @@
-CREATE TABLE vps_wallets (
+CREATE TABLE IF NOT EXISTS vps_wallets (
   workspace_id text PRIMARY KEY REFERENCES workspaces(id),
   available bigint NOT NULL DEFAULT 0 CHECK(available >= 0)
 );
-CREATE TABLE vps_rentals (
+CREATE TABLE IF NOT EXISTS vps_rentals (
   id uuid PRIMARY KEY,
   workspace_id text NOT NULL REFERENCES vps_wallets(workspace_id),
   label text NOT NULL,
@@ -18,8 +18,8 @@ CREATE TABLE vps_rentals (
   charged bigint,
   created_at timestamptz NOT NULL DEFAULT now()
 );
-CREATE UNIQUE INDEX vps_single_active_rental ON vps_rentals(workspace_id) WHERE state<>'ended';
-CREATE TABLE vps_ledger (
+CREATE UNIQUE INDEX IF NOT EXISTS vps_single_active_rental ON vps_rentals(workspace_id) WHERE state<>'ended';
+CREATE TABLE IF NOT EXISTS vps_ledger (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   workspace_id text NOT NULL REFERENCES vps_wallets(workspace_id),
   kind text NOT NULL CHECK(kind IN ('topup','reservation','refund')),
@@ -31,12 +31,15 @@ CREATE TABLE vps_ledger (
 ALTER TABLE vps_wallets ENABLE ROW LEVEL SECURITY;
 ALTER TABLE vps_rentals ENABLE ROW LEVEL SECURITY;
 ALTER TABLE vps_ledger ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS vps_wallet_read ON vps_wallets;
 CREATE POLICY vps_wallet_read ON vps_wallets FOR SELECT USING(developer_workspace_owner(workspace_id));
+DROP POLICY IF EXISTS vps_rentals_read ON vps_rentals;
 CREATE POLICY vps_rentals_read ON vps_rentals FOR SELECT USING(developer_workspace_owner(workspace_id));
+DROP POLICY IF EXISTS vps_ledger_read ON vps_ledger;
 CREATE POLICY vps_ledger_read ON vps_ledger FOR SELECT USING(developer_workspace_owner(workspace_id));
 GRANT SELECT ON vps_wallets,vps_rentals,vps_ledger TO workspace_app;
 
-CREATE FUNCTION vps_credit(w text, ref text, cents integer) RETURNS boolean
+CREATE OR REPLACE FUNCTION vps_credit(w text, ref text, cents integer) RETURNS boolean
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=workspace_private,pg_temp AS $$
 BEGIN
   IF NOT platform_allowed() OR cents NOT BETWEEN 1 AND 10000000 OR length(ref) NOT BETWEEN 1 AND 120
@@ -49,7 +52,7 @@ BEGIN
   RETURN true;
 END $$;
 
-CREATE FUNCTION vps_reserve(w text, rid uuid, title text, public_key text, duration integer, rate integer) RETURNS boolean
+CREATE OR REPLACE FUNCTION vps_reserve(w text, rid uuid, title text, public_key text, duration integer, rate integer) RETURNS boolean
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=workspace_private,pg_temp AS $$
 DECLARE hold bigint; old vps_rentals%ROWTYPE;
 BEGIN
@@ -68,7 +71,7 @@ BEGIN
   RETURN true;
 END $$;
 
-CREATE FUNCTION vps_end(rid uuid) RETURNS boolean
+CREATE OR REPLACE FUNCTION vps_end(rid uuid) RETURNS boolean
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=workspace_private,pg_temp AS $$
 BEGIN
   UPDATE vps_rentals SET state='ending' WHERE id=rid AND developer_workspace_owner(workspace_id)
@@ -76,13 +79,16 @@ BEGIN
   RETURN FOUND;
 END $$;
 
-CREATE ROLE workspace_vps_worker NOLOGIN;
+DO $role$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='workspace_vps_worker') THEN CREATE ROLE workspace_vps_worker NOLOGIN; END IF; END $role$;
 GRANT USAGE ON SCHEMA workspace_private TO workspace_vps_worker;
 GRANT SELECT,UPDATE ON vps_rentals TO workspace_vps_worker;
 GRANT SELECT,UPDATE ON vps_wallets TO workspace_vps_worker;
 GRANT INSERT ON vps_ledger TO workspace_vps_worker;
+DROP POLICY IF EXISTS vps_rentals_worker ON vps_rentals;
 CREATE POLICY vps_rentals_worker ON vps_rentals TO workspace_vps_worker USING(true) WITH CHECK(true);
+DROP POLICY IF EXISTS vps_wallet_worker ON vps_wallets;
 CREATE POLICY vps_wallet_worker ON vps_wallets TO workspace_vps_worker USING(true) WITH CHECK(true);
+DROP POLICY IF EXISTS vps_ledger_worker ON vps_ledger;
 CREATE POLICY vps_ledger_worker ON vps_ledger FOR INSERT TO workspace_vps_worker WITH CHECK(kind='refund');
 
 REVOKE ALL ON FUNCTION vps_credit(text,text,integer),vps_reserve(text,uuid,text,text,integer,integer),vps_end(uuid) FROM PUBLIC;
