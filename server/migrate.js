@@ -93,7 +93,8 @@ export async function migratePlatformHealth(tx) {
 
 export async function migrateProjectAdmin(tx) {
   await tx.query('SELECT pg_advisory_xact_lock(231042018)')
-  const {rows}=await tx.query("SELECT to_regprocedure('workspace_private.actor_workspace()') IS NOT NULL AS installed")
+  const {rows}=await tx.query(`SELECT EXISTS(SELECT 1 FROM information_schema.columns
+    WHERE table_schema='workspace_private' AND table_name='projects' AND column_name='repository') AS installed`)
   if(!rows[0].installed) await tx.exec(await readFile(new URL('./project-admin.sql',import.meta.url),'utf8'))
 }
 
