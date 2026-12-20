@@ -104,10 +104,12 @@ export async function monitoringRoute(tx, { method, pathname, body, account, add
     return summary.summary ?? summary
   }
   if (id === 'projects' && !action) {
-    if (method === 'GET') return (await tx.query('SELECT id,name FROM projects WHERE project_allowed(id,true) ORDER BY name')).rows
+    if (method === 'GET') return (await tx.query('SELECT id,name,repository FROM projects WHERE project_allowed(id,true) ORDER BY name')).rows
     if (method === 'POST') {
       const name = text(body.name, 120)
       const slug = projectSlug(body, name)
+      const repository = typeof body.repository === 'string' && body.repository.trim() ? body.repository.trim() : null
+      if (repository && (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository) || repository.length > 150)) throw issue(400, 'Use a repository in owner/name form.')
       const { rows: [workspace] } = await tx.query('SELECT actor_workspace() AS id')
       if (!workspace.id) throw issue(403, 'Registering apps requires owner access.')
       // RETURNING/ON CONFLICT are unusable here: Postgres applies the projects
@@ -116,7 +118,7 @@ export async function monitoringRoute(tx, { method, pathname, body, account, add
       const { rows: [existing] } = await tx.query('SELECT id FROM projects WHERE id=$1', [slug])
       if (existing) throw issue(409, 'An app with this identifier already exists.')
       try {
-        await tx.query('INSERT INTO projects(id,workspace_id,organization_id,name) VALUES ($1,$2,NULL,$3)', [slug, workspace.id, name])
+        await tx.query('INSERT INTO projects(id,workspace_id,organization_id,name,repository) VALUES ($1,$2,NULL,$3,$4)', [slug, workspace.id, name, repository])
       } catch (error) {
         if (error.code === '23505') throw issue(409, 'An app with this identifier already exists.')
         throw error

@@ -72,7 +72,7 @@ export async function maintenanceRoute(tx, { method, pathname, body, account }) 
     SELECT rel.id,'release',rel.state,p.name FROM maintenance_releases rel JOIN maintenance_connections c ON c.id=rel.target_id
       JOIN projects p ON p.id=c.project_id WHERE rel.state IN ('verification_failed','target_mismatch')`)
   if (resource === 'projects' && rawId && !action && method === 'GET') {
-    const [project] = await query('SELECT id,name FROM projects WHERE id=$1 AND project_allowed(id,true)',[decodeURIComponent(rawId)])
+    const [project] = await query('SELECT id,name,repository FROM projects WHERE id=$1 AND project_allowed(id,true)',[decodeURIComponent(rawId)])
     if (!project) throw fail(404,'Project not found.')
     const connections = await query(`SELECT c.id,c.provider,c.environment,c.account_name,c.configuration,
       (SELECT m.detail FROM maintenance_capabilities m WHERE m.connection_id=c.id AND m.state='verified' ORDER BY m.checked_at DESC LIMIT 1) AS health,
@@ -82,7 +82,7 @@ export async function maintenanceRoute(tx, { method, pathname, body, account }) 
     return { project,connections }
   }
   if (resource === 'catalog' && !rawId && method === 'GET') {
-    const projects = await query(`SELECT id,name,maintenance_owner(id) AS editable FROM projects
+    const projects = await query(`SELECT id,name,repository,maintenance_owner(id) AS editable FROM projects
       WHERE project_allowed(id,true) ORDER BY name`)
     const connections = await query(`SELECT c.id,c.provider,c.project_id,c.environment,c.account_name,c.configuration,
       coalesce((SELECT jsonb_agg(jsonb_build_object('capability',m.capability,'state',m.state,'detail',m.detail,'at',m.checked_at))

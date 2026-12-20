@@ -10,3 +10,4 @@ REVOKE ALL ON FUNCTION workspace_owner(text),actor_workspace() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION workspace_owner(text),actor_workspace() TO workspace_app;
 CREATE POLICY project_create ON projects FOR INSERT WITH CHECK (workspace_owner(workspace_id));
 GRANT INSERT ON projects TO workspace_app;
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS repository text;

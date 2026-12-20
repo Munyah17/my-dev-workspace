@@ -96,7 +96,7 @@ export function Apps({ data, id, api, revision, busy, action }) {
     event.preventDefault()
     const fields = new FormData(event.currentTarget)
     action(async () => {
-      const created = await api('monitoring/projects', { name: fields.get('name') })
+      const created = await api('monitoring/projects', { name: fields.get('name'), repository: fields.get('repository') })
       setProject(created.id)
       setAddingApp(false)
     })
@@ -126,11 +126,15 @@ export function Apps({ data, id, api, revision, busy, action }) {
         <summary>Register a new app</summary>
         <form className="fields" onSubmit={createApp}>
           <label>App name<input name="name" required maxLength="120" /></label>
+          <label>GitHub repository<input name="repository" placeholder="owner/name" maxLength="150" pattern="[A-Za-z0-9_.\-]+/[A-Za-z0-9_.\-]+" /></label>
           <button disabled={busy}>Register app</button>
         </form>
       </details>}
       {projectDetails.value && <details className="monitor-details">
         <summary>Repository, targets, and revisions</summary>
+        {projectDetails.value.project.repository && <article className="row">
+          <div><strong>{projectDetails.value.project.repository}</strong><small>Linked GitHub repository</small></div>
+        </article>}
         {projectDetails.value.connections.length ? projectDetails.value.connections.map(connection => <article className="row" key={connection.id}>
           <div><strong>{connection.configuration.origin || connection.configuration.repository || connection.configuration.model}</strong>
             <small>{connection.environment} · {connection.account_name}</small>
