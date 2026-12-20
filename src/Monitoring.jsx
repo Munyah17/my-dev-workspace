@@ -183,10 +183,17 @@ export function Apps({ data, id, api, revision, busy, action }) {
           </form>
         </details>}
       </>}
-      {data?.monitors.map(item => <a className={'row ticket-link' + (id === item.id ? ' active' : '')} href={'#apps/' + item.id} key={item.id}>
-        <div><strong>{item.project} · {item.name}</strong><small>{item.environment} · {item.pipeline_config?'Worker pipeline':item.kind === 'availability' ? 'Availability' : 'Workflow'} · Last check {formatDate(item.last_check)}</small></div>
-        <span className="badge">{item.paused ? 'Paused' : item.needs_attention ? 'Needs attention' : item.stale ? 'Stale' : item.health}</span>
-      </a>)}
+      {data?.monitors.map(item => <div className={'row ticket-link' + (id === item.id ? ' active' : '')} key={item.id}>
+        <a href={'#apps/' + item.id}><div><strong>{item.project} · {item.name}</strong><small>{item.environment} · {item.pipeline_config?'Worker pipeline':item.kind === 'availability' ? 'Availability' : 'Workflow'} · Last check {formatDate(item.last_check)}</small></div></a>
+        <div className="row-actions">
+          <button disabled={busy || item.paused} title="Run a check now" onClick={() => save('monitoring/monitor/' + item.id, { operation: 'run' })}>Diagnose</button>
+          <button disabled={busy} title={item.paused ? 'Resume monitoring' : 'Pause monitoring'} onClick={() => save('monitoring/monitor/' + item.id, { operation: 'pause', paused: !item.paused })}>{item.paused ? 'Resume' : 'Pause'}</button>
+          <a href={'#apps/' + item.id} title="Monitor settings, maintenance windows and check history">Settings</a>
+          <a href={item.url} target="_blank" rel="noreferrer" title={'Open ' + item.url}>Site</a>
+          {item.repository && <a href={'https://github.com/' + item.repository} target="_blank" rel="noreferrer" title={'Open ' + item.repository + ' on GitHub'}>Repo</a>}
+          <span className="badge">{item.paused ? 'Paused' : item.needs_attention ? 'Needs attention' : item.stale ? 'Stale' : item.health}</span>
+        </div>
+      </div>)}
       {data && !data.monitors.length && <p className="empty">No monitors yet.</p>}
     </section>
     {detail.error && <p role="alert" className="error">{detail.error}</p>}

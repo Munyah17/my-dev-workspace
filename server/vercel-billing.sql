@@ -1,18 +1,18 @@
-CREATE TABLE platform_billing_samples (
+CREATE TABLE IF NOT EXISTS platform_billing_samples (
   team text NOT NULL, sampled_on date NOT NULL, service text NOT NULL,
   cost_usd numeric NOT NULL, PRIMARY KEY(team, sampled_on, service)
 );
-CREATE TABLE platform_billing_events (
+CREATE TABLE IF NOT EXISTS platform_billing_events (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(), kind text NOT NULL CHECK(kind IN ('spend_warning','spend_recovered')),
   detail jsonb NOT NULL, created_at timestamptz NOT NULL DEFAULT now()
 );
-CREATE TABLE platform_billing_event_reads (
+CREATE TABLE IF NOT EXISTS platform_billing_event_reads (
   account_id text REFERENCES accounts, event_id uuid REFERENCES platform_billing_events,
   PRIMARY KEY(account_id,event_id)
 );
 
 -- Billing period runs 5th -> 5th of each month; owner target is $19 by month end.
-CREATE FUNCTION platform_billing_summary() RETURNS jsonb
+CREATE OR REPLACE FUNCTION platform_billing_summary() RETURNS jsonb
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path=workspace_private,pg_temp AS $$
   WITH bounds AS (
     SELECT CASE WHEN current_date >= date_trunc('month',current_date)+interval '4 days'
@@ -41,7 +41,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path=workspace_private,pg_temp A
   ) FROM bounds b, period p, by_service s
 $$;
 
-CREATE FUNCTION record_billing_samples(team_id text, samples jsonb) RETURNS integer
+CREATE OR REPLACE FUNCTION record_billing_samples(team_id text, samples jsonb) RETURNS integer
 LANGUAGE sql SECURITY DEFINER SET search_path=workspace_private,pg_temp AS $$
   WITH rows AS (
     SELECT team_id AS team, (x->>'day')::date AS day, x->>'service' AS service, (x->>'cost')::numeric AS cost
@@ -54,7 +54,7 @@ LANGUAGE sql SECURITY DEFINER SET search_path=workspace_private,pg_temp AS $$
   ) SELECT count(*)::integer FROM saved
 $$;
 
-CREATE FUNCTION platform_billing_check(target numeric DEFAULT 19) RETURNS void
+CREATE OR REPLACE FUNCTION platform_billing_check(target numeric DEFAULT 19) RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=workspace_private,pg_temp AS $$
 DECLARE summary jsonb; projected numeric; seen integer;
 BEGIN
@@ -70,10 +70,13 @@ END $$;
 ALTER TABLE platform_billing_samples ENABLE ROW LEVEL SECURITY;
 ALTER TABLE platform_billing_events ENABLE ROW LEVEL SECURITY;
 ALTER TABLE platform_billing_event_reads ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS billing_samples_read ON platform_billing_samples;
 CREATE POLICY billing_samples_read ON platform_billing_samples FOR SELECT TO workspace_app
   USING (actor_workspace() IS NOT NULL);
+DROP POLICY IF EXISTS billing_events_read ON platform_billing_events;
 CREATE POLICY billing_events_read ON platform_billing_events FOR SELECT TO workspace_app
   USING (actor_workspace() IS NOT NULL);
+DROP POLICY IF EXISTS billing_reads ON platform_billing_event_reads;
 CREATE POLICY billing_reads ON platform_billing_event_reads FOR ALL TO workspace_app
   USING (account_id=actor()) WITH CHECK (account_id=actor());
 GRANT SELECT ON platform_billing_samples,platform_billing_events TO workspace_app;

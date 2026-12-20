@@ -77,7 +77,7 @@ export async function monitoringRoute(tx, { method, pathname, body, account, add
   if (extra) throw issue(404, 'Monitoring record not found.')
   if (method === 'GET' && section && !id) {
     const { rows: monitors } = await tx.query(`
-      SELECT m.id,m.project_id,p.name AS project,m.environment,m.kind,m.pipeline_config,m.name,m.health,m.paused,m.needs_attention,
+      SELECT m.id,m.project_id,p.name AS project,p.repository,m.environment,m.kind,m.pipeline_config,m.name,m.health,m.paused,m.needs_attention,
         m.last_check,m.last_observation,m.next_due,m.interval_seconds,m.timeout_seconds,m.expected_status,m.phrase,m.url,m.failure_threshold,m.recovery_threshold,
         heartbeat.observed_at AS heartbeat,
         (NOT m.paused AND (heartbeat.observed_at IS NULL OR heartbeat.observed_at<now()-interval '3 minutes'
@@ -100,6 +100,8 @@ export async function monitoringRoute(tx, { method, pathname, body, account, add
     return { monitors, incidents }
   }
   if (id === 'billing' && !action && method === 'GET') {
+    const { rows: [ready] } = await tx.query("SELECT to_regprocedure('workspace_private.platform_billing_summary()') IS NOT NULL AS ready")
+    if (!ready.ready) throw issue(503, 'Vercel billing is not set up on this workspace yet.')
     const { rows: [summary] } = await tx.query('SELECT platform_billing_summary() AS summary')
     return summary.summary ?? summary
   }

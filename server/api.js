@@ -214,6 +214,7 @@ export async function createApi({ dataDir, demo = false, supabase } = {}) {
                WHERE t.subject ILIKE '%' || $1 || '%' ORDER BY t.created_at DESC,t.id`, [new URL(req.url,'http://localhost').searchParams.get('q') ?? ''],
             )).rows
             if (path === '/api/notifications' && account.agency && await monitoringReady(tx)) {
+              const billingEventsReady = (await tx.query("SELECT to_regclass('workspace_private.platform_billing_events') IS NOT NULL AS ready")).rows[0].ready
               return (await tx.query(`
                 SELECT * FROM (
                   SELECT msg.id,msg.ticket_id,NULL::uuid AS incident_id,NULL::uuid AS monitor_id,t.subject,msg.created_at,(r.message_id IS NOT NULL) AS read
@@ -225,11 +226,11 @@ export async function createApi({ dataDir, demo = false, supabase } = {}) {
                     e.created_at,(r.event_id IS NOT NULL)
                   FROM monitoring_events e JOIN monitors m ON m.id=e.monitor_id JOIN projects p ON p.id=m.project_id
                   LEFT JOIN monitoring_event_reads r ON r.event_id=e.id
-                  UNION ALL
+                  ${billingEventsReady ? `UNION ALL
                   SELECT e.id,NULL::uuid,NULL::uuid,NULL::uuid,
                     'Vercel spend · Projected $' || (e.detail->>'projected') || ' by ' || (e.detail->>'periodEnd') || ' — over the $' || (e.detail->>'target') || ' target',
                     e.created_at,(r.event_id IS NOT NULL)
-                  FROM platform_billing_events e LEFT JOIN platform_billing_event_reads r ON r.event_id=e.id
+                  FROM platform_billing_events e LEFT JOIN platform_billing_event_reads r ON r.event_id=e.id` : ''}
                 ) activity ORDER BY created_at DESC LIMIT 100`)).rows
             }
             if (path === '/api/notifications') return (await tx.query(
