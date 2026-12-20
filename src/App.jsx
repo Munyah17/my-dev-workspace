@@ -6,11 +6,12 @@ import { useRecord } from './useRecord.js'
 import { useEffect, useRef, useState } from 'react'
 import './App.css'
 import { Apps, Incident, NeedsAttention } from './Monitoring.jsx'
+import Dashboard from './Dashboard.jsx'
 import { DueTasks, Integrations, ReleaseAttention, ReleaseBoard, TaskBoard, TicketMaintenance } from './Maintenance.jsx'
 
 const states = ['New', 'In progress', 'Awaiting agency', 'Awaiting client', 'Resolved', 'Reopened']
 const settingsSections={integrations:'Integrations',models:'AI work',deploy:'Deployments',operations:'Operations',projects:'Project connections'}
-const sections = { today: 'Today', inbox: 'Client inbox', maintenance: 'Private maintenance', apps: 'Apps', incident: 'Incident', tasks: 'Tasks', settings: 'Workspace settings', releases: 'Releases', crm: 'CRM', billing: 'Billing', orders: 'Orders', inventory: 'Inventory', transactions: 'Transactions', erp: 'Accounts & ERP', vps: 'Cloud VPS', platform: 'Platform admin' }
+const sections = { dashboard: 'Dashboard', today: 'Today', inbox: 'Client inbox', maintenance: 'Private maintenance', apps: 'Apps', incident: 'Incident', tasks: 'Tasks', settings: 'Workspace settings', releases: 'Releases', crm: 'CRM', billing: 'Billing', orders: 'Orders', inventory: 'Inventory', transactions: 'Transactions', erp: 'Accounts & ERP', vps: 'Cloud VPS', platform: 'Platform admin' }
 const date = value => new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(new Date(value))
 
 async function api(path, body) {
@@ -39,7 +40,7 @@ function upload(file) {
 
 function currentRoute() {
   const [section, id] = window.location.hash.slice(1).split('/')
-  return { section: Object.hasOwn(sections, section) ? section : 'today', id }
+  return { section: Object.hasOwn(sections, section) ? section : 'dashboard', id }
 }
 
 export default function App() {
@@ -223,8 +224,8 @@ export default function App() {
   const settingsSection=Object.hasOwn(settingsSections,route.id)?route.id:'integrations'
   const navigation=<>
       <Brand compact />
-      <nav aria-label="Workspace">{Object.entries(sections).filter(([key]) => key !== 'incident' && (key==='platform' ? platform.value?.allowed : (['crm','inventory','transactions','erp'].includes(key) ? user.billing : ['billing','orders'].includes(key) || ['today','inbox'].includes(key) || user.agency))).map(([key, label]) =>
-        <a key={key} href={'#' + key} onClick={()=>mobileMenu.current?.close()} aria-current={section === key ? 'page' : undefined}><span aria-hidden="true">{({today:'◉',inbox:'▤',maintenance:'◇',apps:'▦',tasks:'☑',settings:'⚙',releases:'▣',crm:'♙',billing:'▤',orders:'▣',inventory:'▦',transactions:'◈',erp:'▦',platform:'▤'})[key]}</span>{label}</a>
+      <nav aria-label="Workspace">{Object.entries(sections).filter(([key]) => key !== 'incident' && (key==='platform' ? platform.value?.allowed : (['crm','inventory','transactions','erp'].includes(key) ? user.billing : ['billing','orders'].includes(key) || ['dashboard','today','inbox'].includes(key) || user.agency))).map(([key, label]) =>
+        <a key={key} href={'#' + key} onClick={()=>mobileMenu.current?.close()} aria-current={section === key ? 'page' : undefined}><span aria-hidden="true">{({dashboard:'⌂',today:'◉',inbox:'▤',maintenance:'◇',apps:'▦',tasks:'☑',settings:'⚙',releases:'▣',crm:'♙',billing:'▤',orders:'▣',inventory:'▦',transactions:'◈',erp:'▦',platform:'▤'})[key]}</span>{label}</a>
       )}</nav>
       <div className="account">
         <div className="avatar" aria-hidden="true">{user.name.slice(0, 1)}</div>
@@ -259,10 +260,10 @@ export default function App() {
         {(error || refreshError) && <p role="alert" className="error">{error || refreshError}</p>}
         <div className="heading">
           <div><h1>{sections[section]}</h1>
-            <p>{section === 'today' ? 'Support activity across your authorized projects.' : section === 'inbox' ? 'Report an issue and keep the conversation in one place.' : section === 'maintenance' ? 'Review tickets, record internal notes, and prepare staging work.' : null}</p></div>
+            <p>{section === 'dashboard' ? 'Workspace at a glance — apps, spend, tickets, and alerts.' : section === 'today' ? 'Support activity across your authorized projects.' : section === 'inbox' ? 'Report an issue and keep the conversation in one place.' : section === 'maintenance' ? 'Review tickets, record internal notes, and prepare staging work.' : null}</p></div>
           {!['apps','incident','tasks','settings','releases','crm','billing','orders','inventory','transactions','erp','vps','platform'].includes(section) && <a className="primary" href="#inbox/new">{user.agency ? 'New ticket' : 'Report an issue'}</a>}
         </div>
-        {privateMonitoring ? <section className="panel"><p role="alert">Page not found.</p></section> : section === 'today' ? <>
+        {privateMonitoring ? <section className="panel"><p role="alert">Page not found.</p></section> : section === 'dashboard' ? <Dashboard user={user} api={api} revision={revision} tickets={tickets} projects={projects} notifications={notifications} monitoring={monitoring} /> : section === 'today' ? <>
           <div className="metrics">
             <Metric label="Open tickets" value={tickets.filter(item => item.state !== 'Resolved').length} />
             <Metric label="Unread updates" value={unread.length} />
